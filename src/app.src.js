@@ -2,23 +2,27 @@ import {initializeApp} from 'firebase/app';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendPasswordResetEmail,signOut,GoogleAuthProvider,signInWithPopup} from 'firebase/auth';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,collection,doc,setDoc,deleteDoc,onSnapshot} from 'firebase/firestore';
 import {firebaseConfig} from './firebase-config.js';
+import Sortable from 'sortablejs';
 const fb=initializeApp(firebaseConfig);
 const auth=getAuth(fb);
 const fs=initializeFirestore(fb,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
 let unsubs=[];
 
-const ZONES=[
- {k:'entrega',n:'Entregas',d:'Cosas con fecha límite de entrega.'},
- {k:'presencial',n:'Presenciales',d:'Clases, citas y reuniones con día, hora y lugar.'},
- {k:'continuo',n:'En curso',d:'Cosas que quiero ir haciendo durante un tiempo, sin fecha fija.'},
- {k:'pendiente',n:'Pendientes',d:'Tareas por hacer, con o sin fecha.'},
- {k:'otro',n:'Otros',d:'Todo lo demás.'}];
-const ZN=Object.fromEntries(ZONES.map(z=>[z.k,z.n]));
-const PRI={alta:'Prioridad alta',media:'Prioridad media',baja:'Prioridad baja'};
-const PRIO={alta:0,media:1,baja:2};
+// categories: built-in defaults (can be renamed, reordered or hidden) + the ones you create
+const TYPES={fecha:'Con fecha límite',cita:'Cita con día, hora y lugar',periodo:'Durante un periodo (sin fecha fija)',libre:'Fecha opcional'};
+const DEF_CATS={
+ entrega:{name:'Entregas',type:'fecha',desc:'Cosas con fecha límite de entrega.',order:1},
+ presencial:{name:'Presenciales',type:'cita',desc:'Clases, citas y reuniones.',order:2},
+ continuo:{name:'En curso',type:'periodo',desc:'Cosas que quiero ir haciendo durante un tiempo.',order:3},
+ pendiente:{name:'Pendientes',type:'libre',desc:'Tareas por hacer, con o sin fecha.',order:4},
+ otro:{name:'Otros',type:'libre',desc:'Todo lo demás.',order:5}};
+const catAll=()=>{const o={};for(const[k,v] of Object.entries(DEF_CATS))o[k]={...v};for(const[k,v] of Object.entries(S.cats))o[k]={...(o[k]||{}),...v};return o};
+const catList=()=>Object.entries(catAll()).filter(([,c])=>!c.deleted).map(([id,c])=>({id,...c})).sort((a,b)=>(a.order??99)-(b.order??99)||a.name.localeCompare(b.name));
+const catOf=id=>{const c=catAll()[id];return c&&!c.deleted?c:{name:'Sin categoría',type:'libre',desc:''}};
+const isRange=e=>catOf(e.zone).type==='periodo';
 const COLORS=['#ec4a3c','#f08a24','#e8b10e','#3aa757','#1a9e9a','#2f7de1','#5b5bd6','#a347d1','#d6409f','#7a6a58'];
 const LS='agenda.v1.';
-const S={cals:{},evs:{},groups:{},view:'mes',cur:new Date(),hidden:new Set(),sel:new Set(),panel:'calendario',ready:false};
+const S={cals:{},evs:{},groups:{},cats:{},view:'mes',cur:new Date(),hidden:new Set(),sel:new Set(),panel:'calendario',ready:false};
 let uid=null;
 
 // ---- helpers
@@ -33,23 +37,25 @@ const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const nid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const lsGet=k=>{try{return JSON.parse(localStorage.getItem(LS+k))}catch(e){return null}};
 const lsSet=(k,v)=>{try{localStorage.setItem(LS+k,JSON.stringify(v))}catch(e){}};
-const cal=id=>S.cals[id]||{name:'Sin calendario',color:'#888',priority:'media'};
+const cal=id=>S.cals[id]||{name:'Sin calendario',color:'#888'};
 const grpList=()=>Object.entries(S.groups).map(([id,g])=>({id,...g})).sort((a,b)=>a.name.localeCompare(b.name));
-const calList=()=>Object.entries(S.cals).map(([id,c])=>({id,...c})).sort((a,b)=>(PRIO[a.priority]??1)-(PRIO[b.priority]??1)||a.name.localeCompare(b.name));
+const calList=()=>Object.entries(S.cals).map(([id,c])=>({id,...c})).sort((a,b)=>a.name.localeCompare(b.name));
 const evList=()=>Object.entries(S.evs).map(([id,e])=>({id,...e}));
 const today=()=>ymd(new Date());
 
 (lsGet('hidden')||[]).forEach(x=>S.hidden.add(x));
 (lsGet('sel')||[]).forEach(x=>S.sel.add(x));
 S.view=lsGet('view')||'mes';
+S.dens=lsGet('dens')||'normal';
+S.sort=lsGet('sort')||'fecha';
 
 // events that fall on a given day
 function evOn(key,filter){
  return evList().filter(e=>{
   if(filter&&S.hidden.has(e.cal))return false;
-  if(e.zone==='continuo'){if(!e.date&&!e.end)return false;const a=e.date||e.end,b=e.end||e.date;return key>=a&&key<=b}
+  if(isRange(e)){if(!e.date&&!e.end)return false;const a=e.date||e.end,b=e.end||e.date;return key>=a&&key<=b}
   return e.date===key;
- }).sort((a,b)=>(a.zone==='continuo')-(b.zone==='continuo')||(a.time||'99').localeCompare(b.time||'99')||(PRIO[cal(a.cal).priority]??1)-(PRIO[cal(b.cal).priority]??1));
+ }).sort((a,b)=>isRange(a)-isRange(b)||(a.time||'99').localeCompare(b.time||'99')||a.title.localeCompare(b.title));
 }
 
 // ---- storage: shared db (synced) or this device only
@@ -72,7 +78,9 @@ function render(){
  if(S.panel==='eventos')rEvents();else if(S.panel==='calendarios')rCals();else rCal();
 }
 const chk=on=>on?'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12l5 5 9-10"/></svg>':'';
-const evChip=(e,extra='')=>{const c=cal(e.cal);const rng=e.zone==='continuo';return `<button class="ev${e.done?' done':''}${rng?' range':''}" style="--c:${esc(c.color)}" data-ev="${esc(e.id)}" title="${esc(e.title)}">${e.time&&!rng?esc(e.time)+' ':''}${esc(e.title)}${extra}</button>`};
+const evChip=e=>{const c=cal(e.cal),rng=isRange(e);
+ const det=S.dens==='detallado'?`<small>${[!rng&&e.time?e.time+(e.timeEnd?'–'+e.timeEnd:''):'',c.name,catOf(e.zone).name,e.place].filter(Boolean).map(esc).join(' · ')}</small>`:'';
+ return `<button class="ev${e.done?' done':''}${rng?' range':''}" style="--c:${esc(c.color)}" data-ev="${esc(e.id)}" title="${esc(e.title)}">${e.time&&!rng&&S.dens!=='detallado'?esc(e.time)+' ':''}<span>${esc(e.title)}</span>${det}</button>`};
 // grouped chips; mode 'vis' (calendar filter) or 'sel' (events selection)
 function chips(mode){
  const cs=calList(),on=id=>mode==='vis'?!S.hidden.has(id):S.sel.has(id);
@@ -102,9 +110,17 @@ function rCal(){
   const first=new Date(d.getFullYear(),d.getMonth(),1),start=monStart(first);
   const weeks=Math.ceil(((first.getDay()+6)%7+new Date(d.getFullYear(),d.getMonth()+1,0).getDate())/7);
   let h=['L','M','X','J','V','S','D'].map((x,i)=>`<div class="dh">${['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'][i]}</div>`).join('');
-  for(let i=0;i<weeks*7;i++){const x=addD(start,i),k=ymd(x),es=evOn(k,true),max=3;
+  const max={compacto:4,normal:3,detallado:99}[S.dens];
+  for(let i=0;i<weeks*7;i++){const x=addD(start,i),k=ymd(x),es=evOn(k,true);
    h+=`<div class="cell${x.getMonth()!==d.getMonth()?' out':''}${k===today()?' today':''}" data-day="${k}" role="button" tabindex="0"><span class="n">${x.getDate()}</span>${es.slice(0,max).map(e=>evChip(e)).join('')}${es.length>max?`<span class="more">+${es.length-max} más</span>`:''}</div>`}
   body=`<div class="month">${h}</div>`;
+ }else if(S.view==='año'){
+  const y=d.getFullYear();title=String(y);
+  body='<div class="year">'+[...Array(12)].map((_,m)=>{const first=new Date(y,m,1),off=(first.getDay()+6)%7,n=new Date(y,m+1,0).getDate();
+   let g='<span class="yd">L</span><span class="yd">M</span><span class="yd">X</span><span class="yd">J</span><span class="yd">V</span><span class="yd">S</span><span class="yd">D</span>'+'<span></span>'.repeat(off);
+   for(let i=1;i<=n;i++){const k=ymd(new Date(y,m,i)),es=evOn(k,true);
+    g+=`<button class="yc${k===today()?' today':''}${es.length?' has':''}" data-day="${k}" title="${es.length?es.length+' eventos':''}" style="${es[0]?'--c:'+esc(cal(es[0].cal).color):''}"><span>${i}</span>${es.length?`<i>${es.slice(0,3).map(e=>`<b style="--c:${esc(cal(e.cal).color)}"></b>`).join('')}</i>`:''}</button>`}
+   return `<section class="ym"><h3><button data-month="${m}">${cap(fmt(first,{month:'long'}))}</button></h3><div class="yg">${g}</div></section>`}).join('')+'</div>';
  }else if(S.view==='semana'){
   const s=monStart(d),e=addD(s,6);
   title=`${s.getDate()} ${fmt(s,{month:'short'})} – ${e.getDate()} ${fmt(e,{month:'short',year:'numeric'})}`;
@@ -113,44 +129,89 @@ function rCal(){
  }else{
   const k=ymd(d),es=evOn(k,true);
   title=cap(fmt(d,{weekday:'long',day:'numeric',month:'long'}));
-  body='<div class="day">'+(es.map(itemRow).join('')||'<div class="empty">Nada para este día.</div>')+'</div>';
+  body='<div class="day">'+(es.map(e=>itemRow(e,true)).join('')||'<div class="empty">Nada para este día.</div>')+'</div>';
  }
  app.innerHTML=`<div class="bar"><h1>${esc(title)}</h1><span class="spacer"></span>
-  <div class="seg" role="group" aria-label="Vista">${['dia','semana','mes'].map(v=>`<button data-view="${v}" aria-pressed="${S.view===v}">${{dia:'Día',semana:'Semana',mes:'Mes'}[v]}</button>`).join('')}</div></div>
-  <div class="bar"><button class="btn icon" data-nav="-1" aria-label="Anterior">‹</button><button class="btn" data-nav="0">Hoy</button><button class="btn icon" data-nav="1" aria-label="Siguiente">›</button><span class="spacer"></span><button class="btn pri" data-act="newev" data-date="${S.view==='dia'?ymd(d):''}">+ Evento</button></div>
+  <div class="seg" role="group" aria-label="Vista">${['dia','semana','mes','año'].map(v=>`<button data-view="${v}" aria-pressed="${S.view===v}">${{dia:'Día',semana:'Semana',mes:'Mes','año':'Año'}[v]}</button>`).join('')}</div></div>
+  <div class="bar"><button class="btn icon" data-nav="-1" aria-label="Anterior">‹</button><button class="btn" data-nav="0">Hoy</button><button class="btn icon" data-nav="1" aria-label="Siguiente">›</button><span class="spacer"></span><label class="sel"><span>Formato</span><select data-dens aria-label="Formato de los eventos">${['compacto','normal','detallado'].map(x=>`<option value="${x}"${S.dens===x?' selected':''}>${cap(x)}</option>`).join('')}</select></label><button class="btn pri" data-act="newev" data-date="${S.view==='dia'?ymd(d):''}">+ Evento</button></div>
   ${cs.length?`<div data-mode="vis">${chips('vis')}</div>`:''}
-  ${cs.length?body:noCals()}`;
+  ${cs.length?`<div class="dens-${S.dens}">${body}</div>`:noCals()}`;
 }
 
 function itemRow(e){const c=cal(e.cal);
- const meta=[ZN[e.zone],c.name,e.place,e.zone==='continuo'&&(e.date||e.end)?`${e.date?fmt(pd(e.date),{day:'numeric',month:'short'}):'…'} → ${e.end?fmt(pd(e.end),{day:'numeric',month:'short'}):'…'}`:''].filter(Boolean).map(esc).join(' · ');
- return `<div class="item${e.done?' done':''}" style="--c:${esc(c.color)}" data-ev="${esc(e.id)}"><button class="chk${e.done?' on':''}" data-done="${esc(e.id)}" aria-label="Marcar hecho">${chk(e.done)}</button><div><div class="t">${esc(e.title)}</div><div class="m">${meta}</div></div><span class="tm">${esc(e.time||'')}${e.timeEnd?'<br><span class="m">'+esc(e.timeEnd)+'</span>':''}</span></div>`}
+ const meta=[catOf(e.zone).name,c.name,e.place,isRange(e)&&(e.date||e.end)?`${e.date?fmt(pd(e.date),{day:'numeric',month:'short'}):'…'} → ${e.end?fmt(pd(e.end),{day:'numeric',month:'short'}):'…'}`:''].filter(Boolean).map(esc).join(' · ');
+ return `<div class="item${e.done?' done':''}" style="--c:${esc(c.color)}" data-ev="${esc(e.id)}"><button class="chk${e.done?' on':''}" data-done="${esc(e.id)}" aria-label="Marcar hecho">${chk(e.done)}</button><div><div class="t">${esc(e.title)}</div><div class="m">${meta}</div>${S.dens==='detallado'&&e.notes?`<div class="m nt">${esc(e.notes)}</div>`:''}</div><span class="tm">${esc(e.time||'')}${e.timeEnd?'<br><span class="m">'+esc(e.timeEnd)+'</span>':''}</span></div>`}
 
-function listRow(e){const c=cal(e.cal);
- let when='';if(e.zone==='continuo'){if(e.date||e.end)when=`${e.date?fmt(pd(e.date),{day:'numeric',month:'short'}):'…'} → ${e.end?fmt(pd(e.end),{day:'numeric',month:'short'}):'…'}`}
- else if(e.date){when=fmt(pd(e.date),{weekday:'short',day:'numeric',month:'short'})+(e.time?' · '+e.time:'');if(!e.done&&e.date<today()&&e.zone!=='presencial')when+=' · atrasado'}
+function listRow(e,manual){const c=cal(e.cal),t=catOf(e.zone).type;
+ let when='';if(t==='periodo'){if(e.date||e.end)when=`${e.date?fmt(pd(e.date),{day:'numeric',month:'short'}):'…'} → ${e.end?fmt(pd(e.end),{day:'numeric',month:'short'}):'…'}`}
+ else if(e.date){when=fmt(pd(e.date),{weekday:'short',day:'numeric',month:'short'})+(e.time?' · '+e.time:'');if(!e.done&&e.date<today()&&t!=='cita')when+=' · atrasado'}
  const meta=[c.name,when,e.place].filter(Boolean).map(esc).join(' · ');
- return `<div class="item${e.done?' done':''}" style="--c:${esc(c.color)}" data-ev="${esc(e.id)}"><button class="chk${e.done?' on':''}" data-done="${esc(e.id)}" aria-label="Marcar hecho">${chk(e.done)}</button><div><div class="t">${esc(e.title)}</div><div class="m">${meta}</div></div><span></span></div>`}
+ return `<div class="item${e.done?' done':''}" style="--c:${esc(c.color)}" data-ev="${esc(e.id)}"><button class="chk${e.done?' on':''}" data-done="${esc(e.id)}" aria-label="Marcar hecho">${chk(e.done)}</button><div><div class="t">${esc(e.title)}</div><div class="m">${meta}</div></div>${manual?'<span class="grip" aria-label="Arrastrar para ordenar"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></span>':'<span></span>'}</div>`}
 
+const SORTS={fecha:'Por fecha',calendario:'Por calendario',nombre:'Alfabético',reciente:'Últimos añadidos',manual:'Manual (arrastrando)'};
+function sortEvs(l){
+ const byDate=(a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||(a.time||'99').localeCompare(b.time||'99');
+ const f={fecha:byDate,
+  calendario:(a,b)=>cal(a.cal).name.localeCompare(cal(b.cal).name)||byDate(a,b),
+  nombre:(a,b)=>a.title.localeCompare(b.title),
+  reciente:(a,b)=>(b.created||b.updated||0)-(a.created||a.updated||0),
+  manual:(a,b)=>(a.order??1e15)-(b.order??1e15)||byDate(a,b)}[S.sort]||byDate;
+ return l.sort((a,b)=>(a.done-b.done)||f(a,b));
+}
+let sortables=[];
 function rEvents(){
+ sortables.forEach(x=>x.destroy());sortables=[];
  const cs=calList();
  if(!cs.length){app.innerHTML='<div class="bar"><h1>Eventos</h1></div>'+noCals();return}
  [...S.sel].forEach(id=>{if(!S.cals[id])S.sel.delete(id)});
  const sel=S.sel.size?S.sel:new Set(cs.map(c=>c.id));
- const showDone=lsGet('showDone')??false;
+ const showDone=lsGet('showDone')??false,manual=S.sort==='manual';
  const es=evList().filter(e=>sel.has(e.cal)&&(showDone||!e.done));
- const sorted=z=>es.filter(e=>(e.zone||'otro')===z).sort((a,b)=>(a.done-b.done)||(a.date||'9999').localeCompare(b.date||'9999')||(a.time||'99').localeCompare(b.time||'99')||(PRIO[cal(a.cal).priority]??1)-(PRIO[cal(b.cal).priority]??1));
- app.innerHTML=`<div class="bar"><h1>Eventos</h1><span class="spacer"></span><button class="btn" data-act="showdone">${showDone?'Ocultar hechos':'Ver hechos'}</button></div>
- <p class="note">Elige uno o varios calendarios, o un grupo entero. Los eventos nuevos se guardan en el primero que tengas seleccionado (puedes cambiarlo al crearlos).</p>
+ const cats=catList(),known=new Set(cats.map(c=>c.id));
+ const orphan=es.filter(e=>!known.has(e.zone));
+ const secs=cats.map(c=>({...c,l:sortEvs(es.filter(e=>e.zone===c.id))}));
+ if(orphan.length)secs.push({id:'',name:'Sin categoría',desc:'Eventos cuya categoría se eliminó. Ábrelos para asignarles otra.',l:sortEvs(orphan)});
+ app.innerHTML=`<div class="bar"><h1>Eventos</h1><span class="spacer"></span><label class="sel"><span>Orden</span><select data-sort aria-label="Orden de la lista">${Object.entries(SORTS).map(([k,v])=>`<option value="${k}"${S.sort===k?' selected':''}>${v}</option>`).join('')}</select></label><button class="btn" data-act="cats">Categorías</button><button class="btn" data-act="showdone">${showDone?'Ocultar hechos':'Ver hechos'}</button></div>
+ <p class="note">Elige uno o varios calendarios, o un grupo entero.${manual?' Arrastra cada evento por el asa ⋮⋮ para ordenarlo dentro de su categoría.':''}</p>
  <div data-mode="sel">${chips('sel')}</div>
- <div class="zones">${ZONES.map(z=>{const l=sorted(z.k);return `<section class="zone"><header><h2>${z.n}</h2><span class="cnt">${l.length}</span><span class="spacer"></span><button class="btn" data-act="newev" data-zone="${z.k}">+ Añadir</button></header><p class="d">${z.d}</p>${l.map(listRow).join('')||'<span class="more">Nada por aquí.</span>'}</section>`}).join('')}</div>`;
+ <div class="zones">${secs.map(z=>`<section class="zone"><header><h2>${esc(z.name)}</h2><span class="cnt">${z.l.length}</span><span class="spacer"></span>${z.id?`<button class="btn" data-act="newev" data-zone="${esc(z.id)}">+ Añadir</button>`:''}</header>${z.desc?`<p class="d">${esc(z.desc)}</p>`:''}<div class="zl" data-cat="${esc(z.id)}">${z.l.map(e=>listRow(e,manual)).join('')}</div>${z.l.length?'':'<span class="more">Nada por aquí.</span>'}</section>`).join('')}</div>`;
+ if(manual)app.querySelectorAll('.zl').forEach(el=>sortables.push(Sortable.create(el,{handle:'.grip',animation:150,ghostClass:'ghost',onEnd:()=>{
+  [...el.querySelectorAll('[data-ev]')].forEach((n,i)=>{const id=n.dataset.ev,x=S.evs[id];if(x&&x.order!==i*1000){x.order=i*1000;setDoc(doc(fs,'users',uid,'evs',id),{...x}).catch(()=>flash('No se pudo guardar'))}});
+ }})));
+}
+
+// ---- categories manager
+function catsDlg(){
+ const cs=catList();
+ open(`<h2>Categorías</h2><p class="note">Organiza tus eventos como quieras. El tipo decide qué fechas se piden al crear un evento.</p>
+ <div class="clist">${cs.map((c,i)=>`<div class="crow"><div><b>${esc(c.name)}</b><div class="m">${esc(TYPES[c.type]||TYPES.libre)}</div></div><button class="btn icon" data-mv="${esc(c.id)}" data-d="-1" aria-label="Subir"${i?'':' disabled'}>↑</button><button class="btn icon" data-mv="${esc(c.id)}" data-d="1" aria-label="Bajar"${i<cs.length-1?'':' disabled'}>↓</button><button class="btn" data-ec="${esc(c.id)}">Editar</button></div>`).join('')}</div>
+ <div class="acts"><button class="btn pri" id="cnew">+ Nueva categoría</button><button class="btn" id="cclose">Cerrar</button></div>`);
+ dlg.querySelector('#cnew').onclick=()=>catForm();dlg.querySelector('#cclose').onclick=close;
+ dlg.querySelectorAll('[data-ec]').forEach(b=>b.onclick=()=>catForm(b.dataset.ec));
+ dlg.querySelectorAll('[data-mv]').forEach(b=>b.onclick=async()=>{const l=catList(),i=l.findIndex(c=>c.id===b.dataset.mv),j=i+ +b.dataset.d;if(j<0||j>=l.length)return;
+  [l[i],l[j]]=[l[j],l[i]];for(let k=0;k<l.length;k++)if(l[k].order!==k+1){const{id,...rest}=l[k];S.cats[id]={...(S.cats[id]||{}),...rest,order:k+1};setDoc(doc(fs,'users',uid,'cats',id),S.cats[id]).catch(()=>flash('No se pudo guardar'))}
+  render();catsDlg()});
+}
+function catForm(id){
+ const c=id?catOf(id):{name:'',type:'libre',desc:''};
+ const n=id?evList().filter(e=>e.zone===id).length:0;
+ open(`<h2>${id?'Editar categoría':'Nueva categoría'}</h2><form id="kf">
+ <div class="f"><label for="kn">Nombre</label><input id="kn" name="kname" required maxlength="40" value="${esc(c.name)}" placeholder="Ej.: Exámenes"></div>
+ <div class="f"><label for="kt">Tipo de fecha</label><select id="kt" name="ktype">${Object.entries(TYPES).map(([k,v])=>`<option value="${k}"${c.type===k?' selected':''}>${v}</option>`).join('')}</select></div>
+ <div class="f"><label for="kd">Descripción</label><input id="kd" name="kdesc" maxlength="120" value="${esc(c.desc||'')}"></div>
+ <div class="acts"><button class="btn pri" type="submit">Guardar</button><button class="btn" type="button" id="kx">Volver</button>${id?'<span class="spacer"></span><button class="btn ghost danger" type="button" id="kdel">Eliminar</button>':''}</div></form>`);
+ const f=dlg.querySelector('#kf');dlg.querySelector('#kx').onclick=catsDlg;
+ const d=dlg.querySelector('#kdel');if(d)d.onclick=()=>confirmBox(`¿Eliminar la categoría «${c.name}»?${n?` Sus ${n} eventos no se borran: aparecerán en «Sin categoría».`:''}`,'Eliminar',()=>{
+  if(DEF_CATS[id])put('cats',id,{...(S.cats[id]||{}),deleted:true});else del('cats',id);setTimeout(catsDlg,0)});
+ f.onsubmit=e=>{e.preventDefault();const name=f.kname.value.trim();if(!name)return;
+  const k=id||nid();put('cats',k,{...(S.cats[k]||{}),name,type:f.ktype.value,desc:f.kdesc.value.trim(),order:id?(c.order??99):catList().length+1,updated:Date.now()});catsDlg()};
 }
 
 function rCals(){
  const cs=calList(),gs=grpList();
  const card=c=>{const n=evList().filter(e=>e.cal===c.id),p=n.filter(e=>!e.done).length;
   const dates=c.start||c.end?`${c.start?fmt(pd(c.start),{day:'numeric',month:'short',year:'numeric'}):'…'} → ${c.end?fmt(pd(c.end),{day:'numeric',month:'short',year:'numeric'}):'…'}`:'Sin fechas';
-  return `<article class="cal" style="--c:${esc(c.color)}"><h2>${esc(c.name)}</h2><div><span class="badge">${PRI[c.priority]||PRI.media}</span></div><div class="m">${esc(dates)}</div><div class="m">${p} pendientes de ${n.length} eventos</div>${c.desc?`<div class="m">${esc(c.desc)}</div>`:''}<div class="acts"><button class="btn" data-editcal="${esc(c.id)}">Editar</button><button class="btn ghost danger" data-delcal="${esc(c.id)}">Eliminar</button></div></article>`};
+  return `<article class="cal" style="--c:${esc(c.color)}"><h2>${esc(c.name)}</h2><div class="m">${esc(dates)}</div><div class="m">${p} pendientes de ${n.length} eventos</div>${c.desc?`<div class="m">${esc(c.desc)}</div>`:''}<div class="acts"><button class="btn pri" data-newevcal="${esc(c.id)}">+ Evento</button><button class="btn" data-editcal="${esc(c.id)}">Editar</button><button class="btn ghost danger" data-delcal="${esc(c.id)}">Eliminar</button></div></article>`};
  const loose=cs.filter(c=>!c.group||!S.groups[c.group]);
  let h=`<div class="bar"><h1>Calendarios</h1><span class="spacer"></span><button class="btn" data-act="newgrp">+ Nuevo grupo</button><button class="btn pri" data-act="newcal">+ Nuevo calendario</button></div>`;
  if(!cs.length&&!gs.length){app.innerHTML=h+noCals();return}
@@ -160,7 +221,7 @@ function rCals(){
  h+=`<section class="gsec"><div class="bar"><h2 class="gh">Copia de seguridad</h2></div><p class="note">Copia todos tus grupos, calendarios y eventos como texto, o pega una copia para recuperarlos aquí.</p><div class="acts"><button class="btn" data-act="export">Copiar mis datos</button><button class="btn" data-act="import">Importar datos</button></div></section>`;
  app.innerHTML=h;
 }
-const dump=()=>JSON.stringify({app:'agenda',v:1,groups:S.groups,cals:S.cals,evs:S.evs});
+const dump=()=>JSON.stringify({app:'agenda',v:1,groups:S.groups,cals:S.cals,evs:S.evs,cats:S.cats});
 async function exportData(){
  const txt=dump();
  try{await navigator.clipboard.writeText(txt);open(`<h2>Datos copiados</h2><p class="note">Ya están en el portapapeles. Pégalos en «Importar datos» de la otra versión de la app.</p><div class="acts"><button class="btn pri" id="ok">Vale</button></div>`);dlg.querySelector('#ok').onclick=close}
@@ -173,7 +234,7 @@ function importData(){
  f.onsubmit=async e=>{e.preventDefault();let d;try{d=JSON.parse(f.txt.value)}catch(err){dlg.querySelector('#ie').textContent='Ese texto no es una copia válida.';return}
   if(!d||typeof d!=='object'||!(d.cals||d.evs||d.groups)){dlg.querySelector('#ie').textContent='Ese texto no es una copia válida.';return}
   const btn=f.querySelector('[type=submit]');btn.disabled=true;let n=0;
-  for(const c of ['groups','cals','evs'])for(const[id,v] of Object.entries(d[c]||{})){if(v&&typeof v==='object'){await put(c,String(id),v);n++;btn.textContent='Importando… '+n}}
+  for(const c of ['groups','cats','cals','evs'])for(const[id,v] of Object.entries(d[c]||{})){if(v&&typeof v==='object'){await put(c,String(id),v);n++;btn.textContent='Importando… '+n}}
   close();flash(n+' elementos importados');}
 }
 
@@ -196,16 +257,20 @@ function confirmBox(msg,yes,fn){open(`<h2>${esc(msg)}</h2><div class="acts"><but
  dlg.querySelector('#cy').onclick=()=>{close();fn()};dlg.querySelector('#cn').onclick=close}
 
 function calForm(id,grp){
- const c=id?S.cals[id]:{name:'',color:COLORS[Object.keys(S.cals).length%COLORS.length],priority:'media',start:'',end:'',desc:'',group:grp||''};
+ const c=id?S.cals[id]:{name:'',color:COLORS[Object.keys(S.cals).length%COLORS.length],start:'',end:'',desc:'',group:grp||''};
+ const mine=id?sortEvs(evList().filter(e=>e.cal===id&&!e.done)):[];
  open(`<h2>${id?'Editar calendario':'Nuevo calendario'}</h2><form id="cf">
  <div class="f"><label for="cn1">Nombre</label><input id="cn1" name="name" required maxlength="60" value="${esc(c.name)}" placeholder="Ej.: Universidad"></div>
  <div class="f"><label for="cg">Grupo</label><select id="cg" name="group"><option value="">Sin grupo</option>${grpList().map(g=>`<option value="${esc(g.id)}"${g.id===c.group?' selected':''}>${esc(g.name)}</option>`).join('')}<option value="__new">Crear grupo nuevo…</option></select><input name="newgroup" maxlength="40" placeholder="Nombre del grupo nuevo, p. ej. Uni" hidden></div>
  <div class="f"><label>Color</label><div class="sw">${COLORS.map(x=>`<button type="button" style="--c:${x}" data-col="${x}" aria-label="Color ${x}" aria-pressed="${x===c.color}"></button>`).join('')}<input type="color" name="color" value="${esc(c.color)}" style="width:48px;padding:2px;min-height:36px" aria-label="Otro color"></div></div>
- <div class="f"><label for="cp">Prioridad</label><select id="cp" name="priority">${Object.keys(PRI).map(k=>`<option value="${k}"${c.priority===k?' selected':''}>${PRI[k]}</option>`).join('')}</select></div>
  <div class="row2"><div class="f"><label for="cs">Desde</label><input type="date" id="cs" name="start" value="${esc(c.start)}"></div><div class="f"><label for="ce">Hasta</label><input type="date" id="ce" name="end" value="${esc(c.end)}"></div></div>
  <div class="f"><label for="cd">Descripción</label><textarea id="cd" name="desc" rows="2">${esc(c.desc)}</textarea></div>
- <div class="acts"><button class="btn pri" type="submit">Guardar</button><button class="btn" type="button" id="cx">Cancelar</button></div></form>`);
+ <div class="acts"><button class="btn pri" type="submit">Guardar</button><button class="btn" type="button" id="cx">Cancelar</button></div></form>
+ ${id?`<div class="calevs"><div class="bar"><h3>Eventos pendientes (${mine.length})</h3><span class="spacer"></span><button class="btn" id="caddev">+ Añadir evento</button></div>${mine.map(e=>listRow(e)).join('')||'<p class="note">Este calendario no tiene eventos pendientes.</p>'}</div>`:''}`);
  const f=dlg.querySelector('#cf');
+ const ca=dlg.querySelector('#caddev');if(ca)ca.onclick=()=>evForm(null,{cal:id,back:id});
+ dlg.querySelectorAll('.calevs [data-done]').forEach(b=>b.onclick=ev=>{ev.stopPropagation();const x=S.evs[b.dataset.done];if(x){put('evs',b.dataset.done,{...x,done:!x.done,updated:Date.now()});calForm(id)}});
+ dlg.querySelectorAll('.calevs [data-ev]').forEach(n=>n.onclick=()=>evForm(n.dataset.ev,{back:id}));
  dlg.querySelectorAll('[data-col]').forEach(b=>b.onclick=()=>{f.color.value=b.dataset.col;dlg.querySelectorAll('[data-col]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
  f.color.oninput=()=>dlg.querySelectorAll('[data-col]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.col===f.color.value));
  dlg.querySelector('#cx').onclick=close;
@@ -213,35 +278,37 @@ function calForm(id,grp){
  f.onsubmit=e=>{e.preventDefault();const name=f.name.value.trim();if(!name)return;
   let group=f.group.value;
   if(group==='__new'){const gn=f.newgroup.value.trim();if(!gn){f.newgroup.focus();return}group=nid();put('groups',group,{name:gn,updated:Date.now()})}
-  put('cals',id||nid(),{name,color:f.color.value,priority:f.priority.value,start:f.start.value,end:f.end.value,desc:f.desc.value.trim(),group,updated:Date.now()});close()};
+  put('cals',id||nid(),{...(id?S.cals[id]:{}),name,color:f.color.value,start:f.start.value,end:f.end.value,desc:f.desc.value.trim(),group,updated:Date.now()});close()};
 }
 
 function evForm(id,preset={}){
  const cs=calList();if(!cs.length){calForm();return}
- const firstSel=calList().find(c=>S.sel.has(c.id))||cs[0];
- const e=id?{...S.evs[id]}:{title:'',cal:firstSel.id,zone:preset.zone||'pendiente',date:preset.date||'',time:'',timeEnd:'',end:'',place:'',notes:'',done:false};
+ const cats=catList();
+ const firstSel=(preset.cal&&S.cals[preset.cal]?{id:preset.cal}:null)||calList().find(c=>S.sel.has(c.id))||cs[0];
+ const e=id?{...S.evs[id]}:{title:'',cal:firstSel.id,zone:preset.zone||(catAll().pendiente&&!catAll().pendiente.deleted?'pendiente':(cats[0]||{}).id||''),date:preset.date||'',time:'',timeEnd:'',end:'',place:'',notes:'',done:false};
+ const back=()=>preset.back&&S.cals[preset.back]?calForm(preset.back):close();
  open(`<h2>${id?'Editar evento':'Nuevo evento'}</h2><form id="ef">
  <div class="f"><label for="et">Título</label><input id="et" name="title" required maxlength="120" value="${esc(e.title)}" placeholder="Ej.: Entregar práctica 2"></div>
  <div class="row2"><div class="f"><label for="ec">Calendario</label><select id="ec" name="cal">${cs.map(c=>`<option value="${esc(c.id)}"${c.id===e.cal?' selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
- <div class="f"><label for="ez">Zona</label><select id="ez" name="zone">${ZONES.map(z=>`<option value="${z.k}"${z.k===e.zone?' selected':''}>${z.n}</option>`).join('')}</select></div></div>
+ <div class="f"><label for="ez">Categoría</label><select id="ez" name="zone">${cats.map(z=>`<option value="${esc(z.id)}"${z.id===e.zone?' selected':''}>${esc(z.name)}</option>`).join('')}${cats.some(z=>z.id===e.zone)?'':'<option value="" selected>Elige una…</option>'}</select></div></div>
  <div class="row2"><div class="f"><label for="ed" id="edl">Fecha</label><input type="date" id="ed" name="date" value="${esc(e.date)}"></div>
- <div class="f" data-z="continuo"><label for="ee">Hasta</label><input type="date" id="ee" name="end" value="${esc(e.end)}"></div>
- <div class="f" data-z="entrega presencial pendiente otro"><label for="eh" id="ehl">Hora</label><input type="time" id="eh" name="time" value="${esc(e.time)}"></div></div>
- <div class="row2" data-z="presencial"><div class="f"><label for="eh2">Hora de fin</label><input type="time" id="eh2" name="timeEnd" value="${esc(e.timeEnd)}"></div><div class="f"><label for="ep">Lugar</label><input id="ep" name="place" value="${esc(e.place)}"></div></div>
+ <div class="f" data-z="periodo"><label for="ee">Hasta</label><input type="date" id="ee" name="end" value="${esc(e.end)}"></div>
+ <div class="f" data-z="fecha cita libre"><label for="eh" id="ehl">Hora</label><input type="time" id="eh" name="time" value="${esc(e.time)}"></div></div>
+ <div class="row2" data-z="cita"><div class="f"><label for="eh2">Hora de fin</label><input type="time" id="eh2" name="timeEnd" value="${esc(e.timeEnd)}"></div><div class="f"><label for="ep">Lugar</label><input id="ep" name="place" value="${esc(e.place)}"></div></div>
  <div class="f"><label for="en">Notas</label><textarea id="en" name="notes" rows="3">${esc(e.notes)}</textarea></div>
  <div class="acts"><button class="btn pri" type="submit">Guardar</button><button class="btn" type="button" id="ex">Cancelar</button>${id?`<span class="spacer"></span><button class="btn ghost danger" type="button" id="edel">Eliminar</button>`:''}</div></form>`);
  const f=dlg.querySelector('#ef');
- const sync=()=>{const z=f.zone.value;dlg.querySelectorAll('[data-z]').forEach(x=>x.hidden=!x.dataset.z.split(' ').includes(z));
-  dlg.querySelector('#edl').textContent={entrega:'Fecha de entrega',presencial:'Día',continuo:'Desde (opcional)',pendiente:'Para cuándo (opcional)',otro:'Fecha (opcional)'}[z];
-  dlg.querySelector('#ehl').textContent=z==='presencial'?'Hora de inicio':'Hora (opcional)';
-  f.date.required=z==='entrega'||z==='presencial'};
+ const sync=()=>{const t=catOf(f.zone.value).type;dlg.querySelectorAll('[data-z]').forEach(x=>x.hidden=!x.dataset.z.split(' ').includes(t));
+  dlg.querySelector('#edl').textContent={fecha:'Fecha límite',cita:'Día',periodo:'Desde (opcional)',libre:'Fecha (opcional)'}[t];
+  dlg.querySelector('#ehl').textContent=t==='cita'?'Hora de inicio':'Hora (opcional)';
+  f.date.required=t==='fecha'||t==='cita'};
  f.zone.onchange=sync;sync();
- dlg.querySelector('#ex').onclick=close;
- const d=dlg.querySelector('#edel');if(d)d.onclick=()=>confirmBox('¿Eliminar «'+e.title+'»?','Eliminar',()=>del('evs',id));
- f.onsubmit=ev=>{ev.preventDefault();const z=f.zone.value,title=f.title.value.trim();if(!title)return;
-  const o={title,cal:f.cal.value,zone:z,date:f.date.value,time:z==='continuo'?'':f.time.value,timeEnd:z==='presencial'?f.timeEnd.value:'',end:z==='continuo'?f.end.value:'',place:z==='presencial'?f.place.value.trim():'',notes:f.notes.value.trim(),done:!!e.done,updated:Date.now()};
+ dlg.querySelector('#ex').onclick=back;
+ const d=dlg.querySelector('#edel');if(d)d.onclick=()=>confirmBox('¿Eliminar «'+e.title+'»?','Eliminar',()=>{del('evs',id);if(preset.back)setTimeout(back,0)});
+ f.onsubmit=ev=>{ev.preventDefault();const z=f.zone.value,t=catOf(z).type,title=f.title.value.trim();if(!title)return;if(!z){f.zone.focus();return}
+  const o={...(id?S.evs[id]:{created:Date.now()}),title,cal:f.cal.value,zone:z,date:f.date.value,time:t==='periodo'?'':f.time.value,timeEnd:t==='cita'?f.timeEnd.value:'',end:t==='periodo'?f.end.value:'',place:t==='cita'?f.place.value.trim():'',notes:f.notes.value.trim(),done:!!e.done,updated:Date.now()};
   if(o.end&&o.date&&o.end<o.date)[o.date,o.end]=[o.end,o.date];
-  put('evs',id||nid(),o);close()};
+  put('evs',id||nid(),o);back()};
 }
 
 // ---- events
@@ -251,7 +318,8 @@ app.addEventListener('click',e=>{
  if(ds.done){const x=S.evs[ds.done];if(x)put('evs',ds.done,{...x,done:!x.done,updated:Date.now()});return}
  if(ds.ev){e.stopPropagation();evForm(ds.ev);return}
  if(ds.view){S.view=ds.view;lsSet('view',S.view);render();return}
- if(ds.nav!==undefined){const n=+ds.nav;if(!n)S.cur=new Date();else if(S.view==='mes')S.cur=new Date(S.cur.getFullYear(),S.cur.getMonth()+n,1);else S.cur=addD(S.cur,n*(S.view==='semana'?7:1));render();return}
+ if(ds.month!==undefined){S.cur=new Date(S.cur.getFullYear(),+ds.month,1);S.view='mes';lsSet('view','mes');render();return}
+ if(ds.nav!==undefined){const n=+ds.nav;if(!n)S.cur=new Date();else if(S.view==='año')S.cur=new Date(S.cur.getFullYear()+n,0,1);else if(S.view==='mes')S.cur=new Date(S.cur.getFullYear(),S.cur.getMonth()+n,1);else S.cur=addD(S.cur,n*(S.view==='semana'?7:1));render();return}
  if(ds.day){S.cur=pd(ds.day);S.view='dia';lsSet('view','dia');render();return}
  if(ds.chip||ds.gchip||'chipall' in ds){chipClick(t.closest('[data-mode]').dataset.mode,ds);return}
  if(ds.act==='newgrp'){grpForm();return}
@@ -261,11 +329,16 @@ app.addEventListener('click',e=>{
  if(ds.editcal){calForm(ds.editcal);return}
  if(ds.delcal){const id=ds.delcal,n=evList().filter(x=>x.cal===id);confirmBox(`¿Eliminar «${S.cals[id].name}»${n.length?` y sus ${n.length} eventos`:''}?`,'Eliminar',()=>{n.forEach(x=>del('evs',x.id));del('cals',id)});return}
  if(ds.act==='newcal'){calForm();return}
+ if(ds.newevcal){evForm(null,{cal:ds.newevcal});return}
+ if(ds.act==='cats'){catsDlg();return}
  if(ds.act==='export'){exportData();return}
  if(ds.act==='import'){importData();return}
  if(ds.act==='newev'){evForm(null,{zone:ds.zone,date:ds.date});return}
  if(ds.act==='showdone'){lsSet('showDone',!(lsGet('showDone')??false));render();return}
 });
+app.addEventListener('change',e=>{const t=e.target;
+ if(t.matches('[data-dens]')){S.dens=t.value;lsSet('dens',S.dens);render()}
+ if(t.matches('[data-sort]')){S.sort=t.value;lsSet('sort',S.sort);render()}});
 app.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.dataset&&e.target.dataset.day){e.preventDefault();e.target.click()}});
 function route(){const h=location.hash.slice(1);S.panel=['calendario','eventos','calendarios'].includes(h)?h:'calendario';render();window.scrollTo(0,0)}
 window.addEventListener('hashchange',route);route();
@@ -281,13 +354,13 @@ document.getElementById('lnew').onclick=()=>go(()=>createUserWithEmailAndPasswor
 document.getElementById('lreset').onclick=()=>{if(!lf.em.value.trim()){lerr.textContent='Escribe primero tu correo.';return}go(async()=>{await sendPasswordResetEmail(auth,lf.em.value.trim());lerr.textContent='Te he enviado un correo para cambiar la contraseña.'})};
 document.getElementById('lgoogle').onclick=()=>go(()=>signInWithPopup(auth,new GoogleAuthProvider()));
 onAuthStateChanged(auth,u=>{
- unsubs.forEach(f=>f());unsubs=[];S.cals={};S.evs={};S.groups={};S.ready=false;
+ unsubs.forEach(f=>f());unsubs=[];S.cals={};S.evs={};S.groups={};S.cats={};S.ready=false;
  if(!u){uid=null;login.hidden=false;document.body.classList.add('out');syncEl.textContent='';render();return}
  uid=u.uid;login.hidden=true;document.body.classList.remove('out');syncEl.textContent='Cargando…';render();
  const got={};
- for(const c of ['cals','evs','groups'])unsubs.push(onSnapshot(collection(fs,'users',uid,c),{includeMetadataChanges:true},snap=>{
+ for(const c of ['cals','evs','groups','cats'])unsubs.push(onSnapshot(collection(fs,'users',uid,c),{includeMetadataChanges:true},snap=>{
   const o={};snap.docs.forEach(x=>{o[x.id]=x.data()});S[c]=o;got[c]=true;
-  if(got.cals&&got.evs&&got.groups){S.ready=true;syncEl.textContent=snap.metadata.fromCache?'Sin conexión':'Sincronizado'}
+  if(got.cals&&got.evs&&got.groups&&got.cats){S.ready=true;syncEl.textContent=snap.metadata.fromCache?'Sin conexión':'Sincronizado'}
   render()},err=>{syncEl.textContent='Error de sincronización';console.error(err)}));
 });
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
