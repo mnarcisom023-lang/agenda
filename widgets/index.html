@@ -1,0 +1,12 @@
+<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Widgets de Agenda</title>
+<style>:root{color-scheme:light dark}body{font:17px/1.5 -apple-system,system-ui,sans-serif;max-width:640px;margin:0 auto;padding:24px 18px}h1{font-size:28px;margin:0 0 8px}
+button{font:inherit;font-weight:700;background:#ec4a3c;color:#fff;border:0;border-radius:12px;padding:14px 20px;width:100%;margin:12px 0}ol li{margin-bottom:10px}code{background:rgba(127,127,127,.18);padding:1px 6px;border-radius:6px}#ok{color:#3aa757;font-weight:700}</style></head>
+<body><h1>Widgets de Agenda</h1><p>Instala gratis la app <b>Scriptable</b> desde la App Store y después:</p>
+<button id="cp">Copiar el script</button><p id="ok" hidden>Copiado. Ahora sigue los pasos.</p>
+<ol><li>Abre Scriptable, pulsa <b>+</b>, pega el script y ponle de nombre <b>Agenda</b> (tocando el título arriba).</li>
+<li>Pulsa ▶︎ para ejecutarlo y entra con tu correo y contraseña de la agenda. Puedes ver una vista previa.</li>
+<li>En la pantalla de inicio, mantén pulsado un hueco › <b>Editar › Añadir widget</b> › Scriptable, elige el tamaño y añádelo.</li>
+<li>Mantén pulsado el widget › <b>Editar widget</b>: en Script elige <b>Agenda</b>, en «When Interacting» elige <b>Open URL</b> y en Parameter escribe <code>lista</code>, <code>dia</code>, <code>semana</code> o <code>mes</code>.</li>
+<li>Repite para tener los dos widgets. Para filtrar por un calendario o grupo: <code>lista:Uni</code> o <code>semana:Cálculo</code>.</li></ol>
+<script>{const b=document.getElementById('cp');b.onclick=async()=>{try{const t=await (await fetch('Agenda.js',{cache:'no-store'})).text();await navigator.clipboard.writeText(t);document.getElementById('ok').hidden=false}catch(e){location.href='Agenda.js'}}}</script>
+</body></html>
