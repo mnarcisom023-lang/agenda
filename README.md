@@ -1,0 +1,6 @@
+# Agenda
+
+Agenda personal (PWA): calendario día/semana/mes, eventos por zonas y editor de calendarios con grupos.
+Datos sincronizados con Firebase (Auth + Firestore). Código fuente en `src/`; `app.js` se genera con:
+
+    cp src/app.src.js src/_entry.js && npx esbuild src/_entry.js --bundle --format=esm --minify --target=es2020,safari15 --outfile=app.js

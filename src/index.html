@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Agenda">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121215" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<title>Agenda personal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm, tidy, personal planner; quick to use with a thumb.
+   IDEA: a paper planner with coloured sticky tabs per calendar.
+   PICTURE: the calendar itself, filling the screen, coloured by calendar.
+   COLOUR and TYPE: white paper / deep ink at night, one coral accent; Manrope.
+   LAYOUT: top tabs on desktop, bottom tab bar on phone; panels full width. */
+:root{color-scheme:light dark;
+ --bg:light-dark(#ffffff,#121215);--panel:light-dark(#f4f3f0,#1c1c21);--line:light-dark(#e4e2dd,#2c2c33);
+ --ink:light-dark(#16161a,#f1f0ec);--mute:light-dark(#6b6a66,#9d9ca3);--acc:#ec4a3c;--accInk:#fff;
+ --today:light-dark(#fdecea,#3a1f1d);--shadow:light-dark(0 10px 30px rgba(0,0,0,.12),0 10px 30px rgba(0,0,0,.5))}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Manrope,system-ui,-apple-system,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+header.top{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line);padding:calc(env(safe-area-inset-top) + 10px) max(4vw,16px) 10px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.brand{font-weight:800;font-size:20px;letter-spacing:-.02em;display:flex;align-items:center;gap:8px}
+.brand i{width:14px;height:14px;border-radius:4px;background:var(--acc);display:inline-block}
+.sync{font-size:13px;color:var(--mute);margin-inline-start:auto}
+nav.tabs{display:flex;gap:4px;background:var(--panel);padding:4px;border-radius:12px}
+nav.tabs button{border:0;background:none;padding:8px 16px;border-radius:9px;font-weight:600;color:var(--mute);min-height:40px;display:flex;align-items:center;gap:8px}
+nav.tabs button[aria-current=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+nav.tabs svg{width:20px;height:20px}
+main{padding:16px max(4vw,16px) calc(96px + env(safe-area-inset-bottom));max-width:1280px;margin:0 auto}
+@media(max-width:760px){
+ header.top nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:30;border-radius:0;justify-content:space-around;padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
+ nav.tabs button{flex-direction:column;gap:2px;font-size:12px;padding:6px 10px;flex:1}
+ nav.tabs button[aria-current=true]{box-shadow:none;color:var(--acc);background:none}
+}
+h1{font-size:clamp(24px,4vw,34px);line-height:1.1;margin:0;letter-spacing:-.02em;text-wrap:balance}
+.bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.btn{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:8px 14px;min-height:44px;font-weight:600}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--accInk)}
+.btn.ghost{border-color:transparent;background:none}
+.btn.danger{color:#d92d20}
+.icon{width:44px;padding:0;display:inline-grid;place-items:center}
+.seg{display:flex;background:var(--panel);border-radius:10px;padding:3px}
+.seg button{border:0;background:none;padding:8px 14px;border-radius:8px;font-weight:600;color:var(--mute);min-height:38px}
+.seg button[aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.spacer{flex:1}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 16px}
+.chip{display:flex;align-items:center;gap:8px;border:1.5px solid var(--c);border-radius:999px;padding:6px 14px 6px 10px;background:none;font-weight:600;font-size:14px;min-height:38px}
+.chip .dot{width:12px;height:12px;border-radius:50%;background:var(--c)}
+.chip[aria-pressed=false]{border-color:var(--line);color:var(--mute)}
+.chip[aria-pressed=false] .dot{background:none;border:2px solid var(--c)}
+.chip.all,.chip.gchip{--c:var(--ink)}
+.chips.grp{margin-top:-8px;padding-left:10px;border-left:3px solid var(--line)}
+.chip.gchip{font-weight:800;border-style:solid}
+.gsec{margin-bottom:24px}.gh{font-size:21px;margin:0}
+.gsec .cnt{font-size:13px;color:var(--mute);font-weight:700;background:var(--panel);border-radius:999px;padding:1px 9px}
+/* month */
+.month{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid var(--line);border-left:1px solid var(--line)}
+.month .dh{font-size:13px;font-weight:700;color:var(--mute);padding:6px 8px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--panel)}
+.cell{min-height:118px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:4px;display:flex;flex-direction:column;gap:3px;background:none;border-top:0;border-left:0;text-align:start;cursor:pointer}
+.cell.out{background:var(--panel);opacity:.6}
+.cell .n{font-size:13px;font-weight:700;width:26px;height:26px;display:grid;place-items:center;border-radius:50%}
+.cell.today .n{background:var(--acc);color:#fff}
+.ev{display:block;width:100%;border:0;text-align:start;font-size:12.5px;line-height:1.3;padding:3px 6px;border-radius:6px;background:color-mix(in srgb,var(--c) 18%,transparent);border-left:3px solid var(--c);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.ev.done{text-decoration:line-through;opacity:.55}
+.ev.range{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--c) 14%,transparent) 0 6px,transparent 6px 10px)}
+.more{font-size:12px;color:var(--mute);padding-left:4px}
+@media(max-width:600px){.cell{min-height:64px;padding:2px}.cell .ev{font-size:0;height:6px;padding:0;border-left:0;background:var(--c)}.cell .more{font-size:10px}.month .dh{font-size:11px;padding:4px}}
+/* week */
+.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
+.wd{background:var(--panel);border-radius:12px;padding:8px;min-height:240px;display:flex;flex-direction:column;gap:6px}
+.wd.today{background:var(--today)}
+.wd h3{margin:0 0 4px;font-size:14px;display:flex;justify-content:space-between;align-items:baseline;cursor:pointer}
+.wd h3 b{font-size:22px}
+.wd .ev{white-space:normal;font-size:13px;background:var(--bg)}
+@media(max-width:900px){.week{grid-template-columns:minmax(0,1fr)}.wd{min-height:0}}
+/* day + lists */
+.day{display:flex;flex-direction:column;gap:10px}
+.item{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:12px 14px;border-radius:12px;background:var(--panel);border-left:5px solid var(--c)}
+.item .t{font-weight:700}
+.item .m{font-size:13.5px;color:var(--mute)}
+.item.done .t{text-decoration:line-through;opacity:.6}
+.tm{font-weight:800;font-size:15px;white-space:nowrap;min-width:52px}
+.chk{width:26px;height:26px;border-radius:8px;border:2px solid var(--c);background:none;display:grid;place-items:center;padding:0}
+.chk.on{background:var(--c);color:#fff}
+.empty{color:var(--mute);padding:28px;text-align:center;border:1.5px dashed var(--line);border-radius:12px}
+.zones{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:16px}
+.zone{border:1px solid var(--line);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.zone header{display:flex;align-items:center;gap:8px}
+.zone h2{font-size:18px;margin:0}
+.zone .cnt{font-size:13px;color:var(--mute);font-weight:700;background:var(--panel);border-radius:999px;padding:1px 9px}
+.zone p.d{margin:0 0 4px;font-size:13.5px;color:var(--mute)}
+.zone .item{padding:10px 12px;cursor:pointer}
+/* calendars editor */
+.cals{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px}
+.cal{border-radius:16px;padding:16px;background:var(--panel);border-top:8px solid var(--c);display:flex;flex-direction:column;gap:6px}
+.cal h2{margin:0;font-size:19px}
+.cal .m{color:var(--mute);font-size:14px}
+.badge{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;background:var(--bg)}
+/* modal */
+.ov{position:fixed;inset:0;background:rgba(10,10,12,.45);z-index:50;display:grid;place-items:center;padding:16px}
+.ov[hidden]{display:none}
+.dlg{background:var(--bg);border-radius:18px;box-shadow:var(--shadow);width:min(520px,100%);max-height:calc(100dvh - 32px);overflow:auto;padding:20px}
+.dlg h2{margin:0 0 12px;font-size:21px}
+@media(max-width:600px){.ov{place-items:end stretch;padding:0}.dlg{border-radius:18px 18px 0 0;padding-bottom:calc(20px + env(safe-area-inset-bottom))}}
+.f{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
+.f label{font-size:13.5px;font-weight:700;color:var(--mute)}
+.f input,.f select,.f textarea{font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);min-height:44px;width:100%}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.sw{display:flex;gap:8px;flex-wrap:wrap}
+.sw button{width:34px;height:34px;border-radius:50%;border:3px solid transparent;background:var(--c)}
+.sw button[aria-pressed=true]{border-color:var(--ink)}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.note{font-size:13px;color:var(--mute);margin:0 0 12px}
+.login{position:fixed;inset:0;z-index:40;background:var(--bg);display:grid;place-items:center;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px);overflow:auto}.login[hidden]{display:none}.lbox{width:min(420px,100%)}.lbox h1{margin:18px 0 6px}body.out header.top,body.out main{display:none}
+.banner{background:var(--today);padding:10px 14px;border-radius:10px;font-size:14px;margin-bottom:12px}
+</style>
+</head>
+<body>
+<header class="top">
+ <div class="brand"><i></i>Agenda</div>
+ <nav class="tabs" id="tabs" aria-label="Paneles">
+  <button data-v="calendario"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendario</button>
+  <button data-v="eventos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4" cy="6" r="1.5"/><circle cx="4" cy="12" r="1.5"/><circle cx="4" cy="18" r="1.5"/></svg>Eventos</button>
+  <button data-v="calendarios"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Calendarios</button>
+ </nav>
+ <span class="sync" id="sync">Cargando…</span><button class="btn ghost" id="logout" aria-label="Cerrar sesión" title="Cerrar sesión" style="min-height:36px;padding:4px 8px;font-size:13px">Salir</button>
+</header>
+<main id="app"><p class="empty">Cargando tu agenda…</p></main>
+<section id="login" class="login" hidden><form id="lf" class="lbox"><div class="brand"><i></i>Agenda</div><h1>Entra en tu agenda</h1><p class="note">Usa el mismo correo en el iPhone y en el ordenador para ver los mismos datos.</p>
+<div class="f"><label for="em">Correo</label><input id="em" name="em" type="email" autocomplete="username" required></div>
+<div class="f"><label for="pw">Contraseña</label><input id="pw" name="pw" type="password" autocomplete="current-password" minlength="6"></div>
+<p class="note" id="lerr" role="alert"></p>
+<div class="acts"><button class="btn pri" type="submit">Entrar</button><button class="btn" type="button" id="lnew">Crear cuenta</button></div>
+<div class="acts"><button class="btn ghost" type="button" id="lreset">He olvidado la contraseña</button><button class="btn ghost" type="button" id="lgoogle">Entrar con Google</button></div></form></section>
+<div class="ov" id="ov" hidden><div class="dlg" id="dlg" role="dialog" aria-modal="true"></div></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
