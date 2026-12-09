@@ -338,9 +338,12 @@ app.addEventListener('click',e=>{
 });
 app.addEventListener('change',e=>{const t=e.target;
  if(t.matches('[data-dens]')){S.dens=t.value;lsSet('dens',S.dens);render()}
- if(t.matches('[data-sort]')){S.sort=t.value;lsSet('sort',S.sort);render()}});
+ if(t.matches('[data-sort]')){S.sort=t.value;lsSet('sort',S.sort);render();if(uid)setDoc(doc(fs,'users',uid,'prefs','ui'),{sort:S.sort,updated:Date.now()},{merge:true}).catch(()=>{})}});
 app.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.dataset&&e.target.dataset.day){e.preventDefault();e.target.click()}});
-function route(){const h=location.hash.slice(1);S.panel=['calendario','eventos','calendarios'].includes(h)?h:'calendario';render();window.scrollTo(0,0)}
+function route(){let h=location.hash.slice(1);
+ const V={dia:'dia',semana:'semana',mes:'mes',ano:'año'};
+ if(V[h]){S.view=V[h];S.cur=new Date();lsSet('view',S.view);h='calendario';history.replaceState(null,'','#calendario')}
+ S.panel=['calendario','eventos','calendarios'].includes(h)?h:'calendario';render();window.scrollTo(0,0)}
 window.addEventListener('hashchange',route);route();
 
 // ---- auth + sync
@@ -362,5 +365,6 @@ onAuthStateChanged(auth,u=>{
   const o={};snap.docs.forEach(x=>{o[x.id]=x.data()});S[c]=o;got[c]=true;
   if(got.cals&&got.evs&&got.groups&&got.cats){S.ready=true;syncEl.textContent=snap.metadata.fromCache?'Sin conexión':'Sincronizado'}
   render()},err=>{syncEl.textContent='Error de sincronización';console.error(err)}));
+ unsubs.push(onSnapshot(doc(fs,'users',uid,'prefs','ui'),snap=>{const p=snap.exists()?snap.data():null;if(p&&p.sort&&p.sort!==S.sort){S.sort=p.sort;lsSet('sort',S.sort);render()}},()=>{}));
 });
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});

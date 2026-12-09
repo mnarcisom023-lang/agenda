@@ -1,6 +1,6 @@
 // Agenda · widget para Scriptable (iPhone)
 // Parámetro del widget (mantén pulsado el widget › Editar widget › Parameter):
-//   lista            → eventos por hacer
+//   lista            → eventos por hacer, por categorías y con el mismo orden que la app (mejor en tamaño mediano)
 //   dia | semana | mes → calendario
 //   Puedes filtrar por calendario o grupo con dos puntos, p. ej.  lista:Uni  o  semana:Cálculo
 // La primera vez, ejecuta el script dentro de Scriptable para iniciar sesión.
@@ -14,7 +14,9 @@ const BG = Color.dynamic(new Color("#ffffff"), new Color("#121215"));
 const INK = Color.dynamic(new Color("#16161a"), new Color("#f1f0ec"));
 const MUTE = Color.dynamic(new Color("#6b6a66"), new Color("#9d9ca3"));
 const ACC = new Color("#ec4a3c");
-const DEF_CATS = { entrega: { name: "Entregas", type: "fecha" }, presencial: { name: "Presenciales", type: "cita" }, continuo: { name: "En curso", type: "periodo" }, pendiente: { name: "Pendientes", type: "libre" }, otro: { name: "Otros", type: "libre" } };
+const DEF_CATS = { entrega: { name: "Entregas", type: "fecha", order: 1 }, presencial: { name: "Presenciales", type: "cita", order: 2 }, continuo: { name: "En curso", type: "periodo", order: 3 }, pendiente: { name: "Pendientes", type: "libre", order: 4 }, otro: { name: "Otros", type: "libre", order: 5 } };
+const DARK = Device.isUsingDarkAppearance();
+const dINK = new Color(DARK ? "#f1f0ec" : "#16161a"), dMUTE = new Color(DARK ? "#9d9ca3" : "#6b6a66"), dLINE = new Color(DARK ? "#2c2c33" : "#e4e2dd");
 
 // ---------- auth ----------
 async function post(url, body, form) {
@@ -73,9 +75,9 @@ async function coll(s, name) {
   return out;
 }
 async function loadAll(s) {
-  const [cals, evs, groups, cats] = await Promise.all(["cals", "evs", "groups", "cats"].map(c => coll(s, c)));
+  const [cals, evs, groups, cats, prefs] = await Promise.all(["cals", "evs", "groups", "cats", "prefs"].map(c => coll(s, c)));
   const C = {}; for (const k in DEF_CATS) C[k] = { ...DEF_CATS[k] }; for (const k in cats) C[k] = { ...(C[k] || {}), ...cats[k] };
-  const data = { cals, groups, cats: C, evs: Object.entries(evs).map(([id, e]) => ({ id, ...e })) };
+  const data = { cals, groups, cats: C, sort: (prefs.ui || {}).sort || "fecha", evs: Object.entries(evs).map(([id, e]) => ({ id, ...e })) };
   Keychain.set(KC + "_cache", JSON.stringify(data));
   return data;
 }
@@ -120,43 +122,145 @@ function header(w, text, sub) {
 }
 function maxRows(fam) { return { small: 5, medium: 5, large: 13, extraLarge: 13 }[fam] || 5; }
 
-function viewList(w, D, P, fam) {
+// same ordering as the app (Eventos › Orden)
+function sortEvs(l, D) {
+  const cal = id => D.cals[id] || { name: "" };
+  const byDate = (a, b) => (a.date || "9999").localeCompare(b.date || "9999") || (a.time || "99").localeCompare(b.time || "99");
+  const f = { fecha: byDate,
+    calendario: (a, b) => cal(a.cal).name.localeCompare(cal(b.cal).name) || byDate(a, b),
+    nombre: (a, b) => (a.title || "").localeCompare(b.title || ""),
+    reciente: (a, b) => (b.created || b.updated || 0) - (a.created || a.updated || 0),
+    manual: (a, b) => (a.order ?? 1e15) - (b.order ?? 1e15) || byDate(a, b) }[D.sort] || byDate;
+  return l.sort(f);
+}
+function whenText(e, D, P) {
   const today = ymd(new Date()), tm = ymd(addD(new Date(), 1));
-  const key = e => P.isRange(e) ? (e.end || "9999") : (e.date || "9999");
-  const l = P.evs.filter(e => !e.done).sort((a, b) => key(a).localeCompare(key(b)) || (a.date || "9999").localeCompare(b.date || "9999") || (a.time || "99").localeCompare(b.time || "99") || (a.order ?? 1e15) - (b.order ?? 1e15));
-  header(w, "Por hacer", String(l.length));
-  if (!l.length) { const t = w.addText("Nada pendiente 🎉"); t.textColor = MUTE; t.font = Font.systemFont(13); }
-  const small = fam === "small";
-  for (const e of l.slice(0, maxRows(fam))) {
-    let right = null;
-    if (P.isRange(e)) { if (e.end && !small) { const d = pd(e.end); right = [`hasta ${d.getDate()} ${MON[d.getMonth()]}`]; } }
-    else if (e.date && !small) {
-      if (e.date < today && ((D.cats[e.zone] || {}).type) !== "cita") right = ["atrasado", ACC];
-      else if (e.date === today) right = ["hoy", ACC];
-      else if (e.date === tm) right = ["mañana"];
-      else { const d = pd(e.date); right = [`${d.getDate()} ${MON[d.getMonth()]}`]; }
+  if (P.isRange(e)) { if (!e.end) return null; const d = pd(e.end); return [`hasta ${d.getDate()} ${MON[d.getMonth()]}`]; }
+  if (!e.date) return null;
+  if (e.date < today && ((D.cats[e.zone] || {}).type) !== "cita") return ["atrasado", ACC];
+  if (e.date === today) return [e.time ? "hoy " + e.time : "hoy", ACC];
+  if (e.date === tm) return ["mañana"];
+  const d = pd(e.date); return [`${d.getDate()} ${MON[d.getMonth()]}`];
+}
+function viewList(w, D, P, fam) {
+  const cats = Object.entries(D.cats).filter(([, c]) => !c.deleted).sort((a, b) => (a[1].order ?? 99) - (b[1].order ?? 99) || a[1].name.localeCompare(b[1].name));
+  const pend = P.evs.filter(e => !e.done);
+  const known = new Set(cats.map(([k]) => k));
+  const groups = cats.map(([k, c]) => [c.name, sortEvs(pend.filter(e => e.zone === k), D)]);
+  const orphan = pend.filter(e => !known.has(e.zone)); if (orphan.length) groups.push(["Sin categoría", sortEvs(orphan, D)]);
+  // lines: category header + its events
+  const lines = [];
+  for (const [name, l] of groups) { if (!l.length) continue; lines.push({ h: name, n: l.length }); for (const e of l) lines.push({ e }); }
+  const cols = fam === "small" ? 1 : 2, per = { small: 7, medium: 7, large: 17, extraLarge: 17 }[fam] || 7;
+  const top = w.addStack(); top.centerAlignContent();
+  const t = top.addText("Por hacer"); t.font = Font.boldSystemFont(14); t.textColor = INK;
+  top.addSpacer(); const c = top.addText(String(pend.length)); c.font = Font.semiboldSystemFont(12); c.textColor = ACC;
+  w.addSpacer(4);
+  if (!lines.length) { const x = w.addText("Nada pendiente 🎉"); x.textColor = MUTE; x.font = Font.systemFont(13); return; }
+  const body = w.addStack(); body.spacing = 12; body.topAlignContent();
+  let i = 0, shown = 0;
+  for (let col = 0; col < cols && i < lines.length; col++) {
+    const st = body.addStack(); st.layoutVertically(); st.spacing = 2;
+    let used = 0;
+    if (lines[i] && lines[i].e && col > 0) { /* continuing a category in the next column */ }
+    while (i < lines.length && used < per) {
+      const L = lines[i];
+      if (L.h) { if (used >= per - 1) break; const h = st.addText(`${L.h.toUpperCase()} · ${L.n}`); h.font = Font.boldSystemFont(9.5); h.textColor = MUTE; }
+      else { rowSmall(st, L.e, P, whenText(L.e, D, P)); shown++; }
+      i++; used++;
     }
-    row(w, e, P, small ? 12 : 13, right); w.addSpacer(4);
+    if (cols === 2) st.size = new Size(fam === "small" ? 0 : (fam === "medium" ? 147 : 147), 0);
   }
+  const rest = pend.length - shown;
+  if (rest > 0) { w.addSpacer(2); const m = w.addText(`+${rest} más`); m.font = Font.systemFont(10); m.textColor = MUTE; }
+}
+function rowSmall(st, e, P, right) {
+  const r = st.addStack(); r.centerAlignContent(); r.spacing = 5;
+  const dot = r.addStack(); dot.size = new Size(7, 7); dot.cornerRadius = 3.5; dot.backgroundColor = P.color(e.cal);
+  const t = r.addText(e.title || ""); t.font = Font.mediumSystemFont(12); t.textColor = INK; t.lineLimit = 1;
+  if (right) { r.addSpacer(); const x = r.addText(right[0]); x.font = Font.systemFont(10); x.textColor = right[1] || MUTE; x.lineLimit = 1; }
+}
+
+// ---- day: hour timeline
+const hm = s => { if (!s) return null; const [h, m] = s.split(":").map(Number); return h + (m || 0) / 60; };
+function dayImage(D, P, W, H, full) {
+  const d = new Date(), l = P.on(ymd(d)).filter(e => !e.done || true);
+  const timed = l.filter(e => e.time && !P.isRange(e)), allday = l.filter(e => !e.time || P.isRange(e));
+  let h0 = 7, h1 = 23;
+  for (const e of timed) { h0 = Math.min(h0, Math.floor(hm(e.time))); h1 = Math.max(h1, Math.ceil(hm(e.timeEnd) || hm(e.time) + 1)); }
+  const dc = new DrawContext(); dc.size = new Size(W, H); dc.opaque = false; dc.respectScreenScale = true;
+  const adH = allday.length ? Math.min(allday.length, full ? 3 : 2) * 16 + 4 : 0;
+  const top = adH, lab = 30, rowH = (H - top) / (h1 - h0);
+  // all-day strip
+  allday.slice(0, full ? 3 : 2).forEach((e, j) => {
+    const r = new Rect(lab, j * 16, W - lab, 14); const c = P.color(e.cal);
+    dc.setFillColor(new Color(c.hex, 0.25)); dc.fill(r);
+    dc.setFillColor(c); dc.fill(new Rect(lab, j * 16, 3, 14));
+    dc.setFont(Font.mediumSystemFont(10)); dc.setTextColor(dINK); dc.setTextAlignedLeft(); dc.drawTextInRect(e.title || "", new Rect(lab + 6, j * 16 + 1, W - lab - 8, 13));
+  });
+  // hour lines
+  dc.setFont(Font.systemFont(9)); dc.setTextAlignedLeft();
+  for (let h = h0; h <= h1; h++) {
+    const y = top + (h - h0) * rowH;
+    dc.setFillColor(dLINE); dc.fill(new Rect(lab, y, W - lab, 0.6));
+    const step = rowH < 8 ? 3 : rowH < 13 ? 2 : 1;
+    if ((h - h0) % step === 0 && (h < h1 || rowH > 12)) { dc.setTextColor(dMUTE); dc.drawTextInRect(pad(h % 24) + ":00", new Rect(0, y - 1, lab - 2, 11)); }
+  }
+  // now line
+  const nh = d.getHours() + d.getMinutes() / 60;
+  if (nh >= h0 && nh <= h1) { const y = top + (nh - h0) * rowH; dc.setFillColor(ACC); dc.fill(new Rect(lab - 3, y - 0.75, W - lab + 3, 1.5)); dc.fillEllipse(new Rect(lab - 5, y - 3, 6, 6)); }
+  // events (side by side when overlapping)
+  const ev = timed.map(e => ({ e, a: hm(e.time), b: Math.max(hm(e.timeEnd) || hm(e.time) + 1, hm(e.time) + 0.5) })).sort((x, y) => x.a - y.a);
+  const lanes = []; for (const x of ev) { let k = lanes.findIndex(end => end <= x.a); if (k < 0) { k = lanes.length; lanes.push(0); } lanes[k] = x.b; x.k = k; }
+  const n = Math.max(1, lanes.length), lw = (W - lab - 2) / n;
+  for (const x of ev) {
+    const y0 = top + (Math.max(x.a, h0) - h0) * rowH, y1 = top + (Math.min(x.b, h1) - h0) * rowH;
+    if (y1 <= top || y0 >= H) continue;
+    const r = new Rect(lab + 2 + x.k * lw, y0 + 1, lw - 2, Math.max(12, y1 - y0 - 2)); const c = P.color(x.e.cal);
+    dc.setFillColor(new Color(c.hex, 0.28)); dc.fill(r);
+    dc.setFillColor(c); dc.fill(new Rect(r.x, r.y, 3, r.height));
+    dc.setTextColor(dINK); dc.setFont(Font.semiboldSystemFont(10));
+    dc.drawTextInRect(`${x.e.time} ${x.e.title || ""}`, new Rect(r.x + 5, r.y + 1, r.width - 6, r.height - 1));
+  }
+  return dc.getImage();
 }
 function viewDay(w, D, P, fam) {
-  const d = new Date(), l = P.on(ymd(d));
-  header(w, `${DOW[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`, l.length ? String(l.length) : "");
-  if (!l.length) { const t = w.addText("Nada para hoy"); t.textColor = MUTE; t.font = Font.systemFont(13); }
-  for (const e of l.slice(0, maxRows(fam))) { row(w, e, P, fam === "small" ? 12 : 13); w.addSpacer(4); }
+  const d = new Date();
+  header(w, `${DOW[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`);
+  const sz = { small: [134, 116], medium: [310, 116], large: [310, 300], extraLarge: [310, 300] }[fam] || [310, 116];
+  const img = w.addImage(dayImage(D, P, sz[0], sz[1], fam === "large" || fam === "extraLarge")); img.imageSize = new Size(sz[0], sz[1]);
+}
+
+// ---- week: one column per day
+function weekImage(D, P, W, H, fs) {
+  const dc = new DrawContext(); dc.size = new Size(W, H); dc.opaque = false; dc.respectScreenScale = true;
+  const start = addD(new Date(), -((new Date().getDay() + 6) % 7)), today = ymd(new Date());
+  const cw = W / 7, head = 26, gap = 2, bh = fs + 5;
+  for (let i = 0; i < 7; i++) {
+    const day = addD(start, i), k = ymd(day), x = i * cw, isT = k === today;
+    if (isT) { dc.setFillColor(new Color("#ec4a3c", 0.12)); dc.fill(new Rect(x + 1, 0, cw - 2, H)); }
+    if (i) { dc.setFillColor(dLINE); dc.fill(new Rect(x, 0, 0.6, H)); }
+    dc.setTextAlignedCenter();
+    dc.setFont(Font.semiboldSystemFont(9)); dc.setTextColor(isT ? ACC : dMUTE); dc.drawTextInRect(DOW[day.getDay()], new Rect(x, 0, cw, 11));
+    dc.setFont(Font.boldSystemFont(12)); dc.setTextColor(isT ? ACC : dINK); dc.drawTextInRect(String(day.getDate()), new Rect(x, 11, cw, 14));
+    const l = P.on(k), room = Math.floor((H - head) / (bh + gap));
+    dc.setTextAlignedLeft();
+    l.slice(0, l.length > room ? room - 1 : room).forEach((e, j) => {
+      const y = head + j * (bh + gap), c = P.color(e.cal), r = new Rect(x + 2, y, cw - 4, bh);
+      dc.setFillColor(new Color(c.hex, P.isRange(e) ? 0.14 : 0.3)); dc.fill(r);
+      dc.setFillColor(c); dc.fill(new Rect(r.x, r.y, 2, bh));
+      dc.setFont(Font.mediumSystemFont(fs)); dc.setTextColor(e.done ? dMUTE : dINK);
+      dc.drawTextInRect(e.title || "", new Rect(r.x + 3, y + 1, r.width - 4, bh - 1));
+    });
+    if (l.length > room) { dc.setFont(Font.systemFont(fs)); dc.setTextColor(dMUTE); dc.setTextAlignedCenter(); dc.drawTextInRect(`+${l.length - room + 1}`, new Rect(x, head + (room - 1) * (bh + gap), cw, bh)); }
+  }
+  return dc.getImage();
 }
 function viewWeek(w, D, P, fam) {
-  header(w, "Próximos 7 días");
-  let left = { small: 6, medium: 6, large: 16 }[fam] || 6;
-  for (let i = 0; i < 7 && left > 0; i++) {
-    const d = addD(new Date(), i), l = P.on(ymd(d));
-    if (!l.length && i) continue;
-    const h = w.addText(i === 0 ? "Hoy" : i === 1 ? "Mañana" : `${DOW[d.getDay()]} ${d.getDate()}`);
-    h.font = Font.boldSystemFont(11); h.textColor = i === 0 ? ACC : MUTE; left--;
-    if (!l.length) { const t = w.addText("Nada"); t.font = Font.systemFont(12); t.textColor = MUTE; left--; }
-    for (const e of l) { if (left <= 0) break; row(w, e, P, 12); w.addSpacer(2); left--; }
-    w.addSpacer(3);
-  }
+  const s = addD(new Date(), -((new Date().getDay() + 6) % 7)), e = addD(s, 6);
+  header(w, `Semana ${s.getDate()}–${e.getDate()} ${MON[e.getMonth()]}`);
+  const sz = { small: [134, 116, 7], medium: [310, 116, 8], large: [310, 300, 9], extraLarge: [310, 300, 9] }[fam] || [310, 116, 8];
+  const img = w.addImage(weekImage(D, P, sz[0], sz[1], sz[2])); img.imageSize = new Size(sz[0], sz[1]);
 }
 function monthImage(P, W, H) {
   const now = new Date(), y = now.getFullYear(), m = now.getMonth();
@@ -165,14 +269,14 @@ function monthImage(P, W, H) {
   const dc = new DrawContext(); dc.size = new Size(W, H); dc.opaque = false; dc.respectScreenScale = true;
   const top = 16, cw = W / 7, ch = (H - top) / rows, fs = Math.min(13, ch * 0.5);
   dc.setFont(Font.semiboldSystemFont(10)); dc.setTextAlignedCenter();
-  ["L", "M", "X", "J", "V", "S", "D"].forEach((x, i) => { dc.setTextColor(MUTE); dc.drawTextInRect(x, new Rect(i * cw, 0, cw, 14)); });
+  ["L", "M", "X", "J", "V", "S", "D"].forEach((x, i) => { dc.setTextColor(dMUTE); dc.drawTextInRect(x, new Rect(i * cw, 0, cw, 14)); });
   for (let i = 1; i <= n; i++) {
     const p = off + i - 1, cx = (p % 7) * cw, cy = top + Math.floor(p / 7) * ch;
     const k = ymd(new Date(y, m, i)), l = P.on(k);
     const today = i === now.getDate();
     if (today) { dc.setFillColor(ACC); const r = fs + 6; dc.fillEllipse(new Rect(cx + cw / 2 - r / 2, cy + 1, r, r)); }
     dc.setFont(today ? Font.boldSystemFont(fs) : Font.mediumSystemFont(fs));
-    dc.setTextColor(today ? Color.white() : INK);
+    dc.setTextColor(today ? Color.white() : dINK);
     dc.drawTextInRect(String(i), new Rect(cx, cy + 3, cw, fs + 4));
     const dots = l.slice(0, 3), ds = 4, gap = 2, tw = dots.length * ds + (dots.length - 1) * gap;
     dots.forEach((e, j) => { dc.setFillColor(P.color(e.cal)); dc.fillEllipse(new Rect(cx + cw / 2 - tw / 2 + j * (ds + gap), cy + fs + 9, ds, ds)); });
@@ -210,7 +314,7 @@ async function build(param, fam) {
   const w = new ListWidget(); w.backgroundColor = BG; w.setPadding(12, 14, 12, 14);
   const [modeRaw, filter] = (param || "lista").split(":");
   const mode = norm(modeRaw.trim()) || "lista";
-  w.url = APP_URL + (mode === "lista" ? "#eventos" : "#calendario");
+  w.url = APP_URL + "#" + ({ dia: "dia", semana: "semana", mes: "mes" }[mode] || "eventos");
   let D, s;
   try {
     s = await session();

@@ -6,7 +6,7 @@ button{font:inherit;font-weight:700;background:#ec4a3c;color:#fff;border:0;borde
 <ol><li>Abre Scriptable, pulsa <b>+</b>, pega el script y ponle de nombre <b>Agenda</b> (tocando el título arriba).</li>
 <li>Pulsa ▶︎ para ejecutarlo y entra con tu correo y contraseña de la agenda. Puedes ver una vista previa.</li>
 <li>En la pantalla de inicio, mantén pulsado un hueco › <b>Editar › Añadir widget</b> › Scriptable, elige el tamaño y añádelo.</li>
-<li>Mantén pulsado el widget › <b>Editar widget</b>: en Script elige <b>Agenda</b>, en «When Interacting» elige <b>Open URL</b> y en Parameter escribe <code>lista</code>, <code>dia</code>, <code>semana</code> o <code>mes</code>.</li>
+<li>Mantén pulsado el widget › <b>Editar widget</b>: en Script elige <b>Agenda</b>, en «When Interacting» elige <b>Open URL</b> y en Parameter escribe <code>lista</code> (mejor en tamaño mediano), <code>dia</code>, <code>semana</code> o <code>mes</code>.</li>
 <li>Repite para tener los dos widgets. Para filtrar por un calendario o grupo: <code>lista:Uni</code> o <code>semana:Cálculo</code>.</li></ol>
 <script>{let txt='';fetch('Agenda.js',{cache:'no-store'}).then(r=>r.text()).then(t=>txt=t);const b=document.getElementById('cp');b.onclick=()=>{if(!txt){location.href='Agenda.js';return}navigator.clipboard.writeText(txt).then(()=>{document.getElementById('ok').hidden=false},()=>{location.href='Agenda.js'})}}</script>
 </body></html>
