@@ -238,57 +238,17 @@ function viewDay(w, D, P, fam) {
   const img = w.addImage(dayImage(D, P, sz[0], sz[1], fam === "large" || fam === "extraLarge")); img.imageSize = new Size(sz[0], sz[1]);
 }
 
-// ---- schedule (horario): only weekly classes, one column per day with a time axis
-function schedImage(D, P, W, H) {
-  const sched = P.evs.filter(e => P.isSched(e) && e.time);
-  const now = new Date(), todayK = ymd(now), monday = addD(now, -((now.getDay() + 6) % 7));
-  const active = (e, k) => (!e.date || k >= e.date) && (!e.end || k <= e.end);
-  let days = [1, 2, 3, 4, 5]; for (const d of [6, 7]) if (sched.some(e => (e.days || []).includes(d))) days.push(d);
-  let h0 = 24, h1 = 0; for (const e of sched) { h0 = Math.min(h0, Math.floor(hm(e.time))); h1 = Math.max(h1, Math.ceil(hm(e.timeEnd) || hm(e.time) + 1)); }
-  if (h0 >= h1) { h0 = 8; h1 = 14; }
-  const dc = new DrawContext(); dc.size = new Size(W, H); dc.opaque = false; dc.respectScreenScale = true;
-  const lab = 24, head = 14, cw = (W - lab) / days.length, rowH = (H - head) / (h1 - h0);
-  days.forEach((d, i) => {
-    const x = lab + i * cw, k = ymd(addD(monday, d - 1)), isT = k === todayK;
-    if (isT) { dc.setFillColor(new Color("#ec4a3c", 0.1)); dc.fill(new Rect(x, 0, cw, H)); }
-    dc.setTextAlignedCenter(); dc.setFont(Font.boldSystemFont(10)); dc.setTextColor(isT ? ACC : dMUTE);
-    dc.drawTextInRect(DOW[d % 7], new Rect(x, 0, cw, 12));
-  });
-  const step = rowH < 9 ? 3 : rowH < 14 ? 2 : 1;
-  for (let h = h0; h <= h1; h++) {
-    const yy = head + (h - h0) * rowH;
-    dc.setFillColor(dLINE); dc.fill(new Rect(lab, yy, W - lab, 0.5));
-    if ((h - h0) % step === 0 && h < h1) { dc.setTextAlignedLeft(); dc.setFont(Font.systemFont(8.5)); dc.setTextColor(dMUTE); dc.drawTextInRect(`${h}h`, new Rect(0, yy - 1, lab - 2, 10)); }
-  }
-  days.forEach((d, i) => {
-    const x = lab + i * cw, k = ymd(addD(monday, d - 1));
-    const l = sched.filter(e => (e.days || []).includes(d) && active(e, k)).map(e => ({ e, a: hm(e.time), b: Math.max(hm(e.timeEnd) || hm(e.time) + 1, hm(e.time) + 0.5) })).sort((p, q) => p.a - q.a);
-    const lanes = []; for (const z of l) { let j = lanes.findIndex(end => end <= z.a); if (j < 0) { j = lanes.length; lanes.push(0); } lanes[j] = z.b; z.k = j; }
-    const lw = (cw - 2) / Math.max(1, lanes.length);
-    for (const z of l) {
-      const r = new Rect(x + 1 + z.k * lw, head + (z.a - h0) * rowH + 0.5, lw - 1.5, (z.b - z.a) * rowH - 1), c = P.color(z.e.cal);
-      dc.setFillColor(new Color(c.hex, 0.32)); dc.fill(r);
-      dc.setFillColor(c); dc.fill(new Rect(r.x, r.y, 2, r.height));
-      dc.setTextAlignedLeft(); dc.setTextColor(dINK);
-      const fs = r.height > 22 ? 9 : 8;
-      dc.setFont(Font.semiboldSystemFont(fs));
-      dc.drawTextInRect(z.e.title || "", new Rect(r.x + 3.5, r.y + 1, r.width - 4, Math.min(r.height - 1, fs * 2 + 4)));
-      if (r.height > 34 && z.e.place) { dc.setFont(Font.systemFont(7.5)); dc.setTextColor(dMUTE); dc.drawTextInRect(z.e.place, new Rect(r.x + 3.5, r.y + r.height - 11, r.width - 4, 10)); }
-    }
-  });
-  const nh = now.getHours() + now.getMinutes() / 60, ti = days.indexOf((now.getDay() + 6) % 7 + 1);
-  if (ti >= 0 && nh >= h0 && nh <= h1) { const yy = head + (nh - h0) * rowH; dc.setFillColor(ACC); dc.fill(new Rect(lab + ti * cw, yy - 0.75, cw, 1.5)); }
-  return dc.getImage();
-}
+// ---- schedule (horario): same as the week widget, only weekly classes
 function viewSched(w, D, P, fam) {
-  w.setPadding(10, 12, 10, 12);
-  if (!P.evs.some(e => P.isSched(e))) { header(w, "Horario"); const t = w.addText("Añade tus clases en la app: Eventos › Horario semanal."); t.font = Font.systemFont(12); t.textColor = MUTE; return; }
-  const sz = { small: [134, 138], medium: [314, 138], large: [314, 330], extraLarge: [314, 330] }[fam] || [314, 138];
-  const img = w.addImage(schedImage(D, P, sz[0], sz[1])); img.imageSize = new Size(sz[0], sz[1]);
+  const s0 = addD(new Date(), -((new Date().getDay() + 6) % 7)), e0 = addD(s0, 6);
+  header(w, `Horario · ${s0.getDate()}–${e0.getDate()} ${MON[e0.getMonth()]}`);
+  if (!P.evs.some(e => P.isSched(e))) { const t = w.addText("Añade tus clases en la app: Eventos › Horario semanal."); t.font = Font.systemFont(12); t.textColor = MUTE; return; }
+  const sz = { small: [134, 116, 7], medium: [310, 116, 8], large: [310, 300, 9], extraLarge: [310, 300, 9] }[fam] || [310, 116, 8];
+  const img = w.addImage(weekImage(D, P, sz[0], sz[1], sz[2], true)); img.imageSize = new Size(sz[0], sz[1]);
 }
 
 // ---- week: one column per day
-function weekImage(D, P, W, H, fs) {
+function weekImage(D, P, W, H, fs, onlySched) {
   const dc = new DrawContext(); dc.size = new Size(W, H); dc.opaque = false; dc.respectScreenScale = true;
   const start = addD(new Date(), -((new Date().getDay() + 6) % 7)), today = ymd(new Date());
   const cw = W / 7, head = 26, gap = 2, bh = fs + 5;
@@ -299,14 +259,14 @@ function weekImage(D, P, W, H, fs) {
     dc.setTextAlignedCenter();
     dc.setFont(Font.semiboldSystemFont(9)); dc.setTextColor(isT ? ACC : dMUTE); dc.drawTextInRect(DOW[day.getDay()], new Rect(x, 0, cw, 11));
     dc.setFont(Font.boldSystemFont(12)); dc.setTextColor(isT ? ACC : dINK); dc.drawTextInRect(String(day.getDate()), new Rect(x, 11, cw, 14));
-    const l = P.on(k), room = Math.floor((H - head) / (bh + gap));
+    const l = onlySched ? P.on(k, true).filter(e => P.isSched(e)) : P.on(k), room = Math.floor((H - head) / (bh + gap));
     dc.setTextAlignedLeft();
     l.slice(0, l.length > room ? room - 1 : room).forEach((e, j) => {
       const y = head + j * (bh + gap), c = P.color(e.cal), r = new Rect(x + 2, y, cw - 4, bh);
       dc.setFillColor(new Color(c.hex, P.isRange(e) ? 0.14 : 0.3)); dc.fill(r);
       dc.setFillColor(c); dc.fill(new Rect(r.x, r.y, 2, bh));
       dc.setFont(Font.mediumSystemFont(fs)); dc.setTextColor(e.done ? dMUTE : dINK);
-      dc.drawTextInRect(e.title || "", new Rect(r.x + 3, y + 1, r.width - 4, bh - 1));
+      dc.drawTextInRect(onlySched && e.time ? `${e.time} ${e.title || ""}` : (e.title || ""), new Rect(r.x + 3, y + 1, r.width - 4, bh - 1));
     });
     if (l.length > room) { dc.setFont(Font.systemFont(fs)); dc.setTextColor(dMUTE); dc.setTextAlignedCenter(); dc.drawTextInRect(`+${l.length - room + 1}`, new Rect(x, head + (room - 1) * (bh + gap), cw, bh)); }
   }
