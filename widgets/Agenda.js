@@ -10,6 +10,11 @@ const API_KEY = "AIzaSyAdTFrJExDkrO5OxU2pF7y401lv8xPU4v4";
 const PROJECT = "agenda-88dc9";
 const APP_URL = "https://mnarcisom023-lang.github.io/agenda/";
 const KC = "agenda_widget_auth";
+const VERSION = "v6";
+let LAST_ERR = null;
+const CACHE = (() => { try { const fm = FileManager.local(); return { fm, path: fm.joinPath(fm.documentsDirectory(), "agenda-cache.json") }; } catch (e) { return null; } })();
+function saveCache(d) { try { if (CACHE) CACHE.fm.writeString(CACHE.path, JSON.stringify(d)); } catch (e) {} }
+function readCache() { try { if (CACHE && CACHE.fm.fileExists(CACHE.path)) return JSON.parse(CACHE.fm.readString(CACHE.path)); } catch (e) {} return null; }
 
 // Fixed dark look: iOS does not reliably tell widgets whether dark mode is on, so text is always light on dark
 const BG = new Color("#16161b");
@@ -80,7 +85,7 @@ async function loadAll(s) {
   const [cals, evs, groups, cats, prefs] = await Promise.all(["cals", "evs", "groups", "cats", "prefs"].map(c => coll(s, c)));
   const C = {}; for (const k in DEF_CATS) C[k] = { ...DEF_CATS[k] }; for (const k in cats) C[k] = { ...(C[k] || {}), ...cats[k] };
   const data = { cals, groups, cats: C, sort: (prefs.ui || {}).sort || "fecha", wExCats: (prefs.ui || {}).wExCats || [], wExCals: (prefs.ui || {}).wExCals || [], evs: Object.entries(evs).map(([id, e]) => ({ id, ...e })) };
-  Keychain.set(KC + "_cache", JSON.stringify(data));
+  saveCache(data);
   return data;
 }
 
@@ -343,8 +348,9 @@ async function build(param, fam) {
     if (!s) { const t = w.addText("Abre Scriptable y ejecuta «Agenda» para iniciar sesión."); t.font = Font.systemFont(13); t.textColor = INK; return w; }
     D = await loadAll(s);
   } catch (e) {
-    if (Keychain.contains(KC + "_cache")) D = JSON.parse(Keychain.get(KC + "_cache"));
-    else { const t = w.addText("No se pudo cargar: " + e.message); t.font = Font.systemFont(12); t.textColor = MUTE; return w; }
+    LAST_ERR = e.message || String(e);
+    D = readCache();
+    if (!D) { const t = w.addText("No se pudo cargar: " + e.message); t.font = Font.systemFont(12); t.textColor = MUTE; return w; }
   }
   const P = prep(D, filter && filter.trim());
   if (mode === "dia") viewDay(w, D, P, fam);
@@ -353,11 +359,12 @@ async function build(param, fam) {
   else if (mode === "horario") viewSched(w, D, P, fam);
   else viewList(w, D, P, fam);
   w.addSpacer();
-  if (mode === "lista") { const now = new Date(); const u = w.addText(`act. ${pad(now.getHours())}:${pad(now.getMinutes())}`); u.font = Font.systemFont(8); u.textColor = MUTE; u.rightAlignText(); }
+  if (mode === "lista") { const now = new Date(); const u = w.addText(`${VERSION} · act. ${pad(now.getHours())}:${pad(now.getMinutes())}${LAST_ERR ? " · sin conexión" : ""}`); u.font = Font.systemFont(8); u.textColor = LAST_ERR ? ACC : MUTE; u.rightAlignText(); }
   w.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000);
   return w;
 }
 
+try { if (Keychain.contains(KC + "_cache")) Keychain.remove(KC + "_cache"); } catch (e) {}
 if (config.runsInWidget) {
   Script.setWidget(await build(args.widgetParameter, config.widgetFamily));
 } else {
@@ -369,7 +376,11 @@ if (config.runsInWidget) {
   const opts = ["lista", "dia", "semana", "mes", "horario"]; for (const o of opts) a.addAction(o);
   a.addDestructiveAction("Cerrar sesión"); a.addCancelAction("Salir");
   const i = await a.present();
-  if (i === opts.length) { Keychain.remove(KC); if (Keychain.contains(KC + "_cache")) Keychain.remove(KC + "_cache"); }
-  else if (i >= 0) { const w = await build(opts[i], "large"); await w.presentLarge(); }
+  if (i === opts.length) { Keychain.remove(KC); if (Keychain.contains(KC + "_cache")) Keychain.remove(KC + "_cache"); try { if (CACHE && CACHE.fm.fileExists(CACHE.path)) CACHE.fm.remove(CACHE.path); } catch (e) {} }
+  else if (i >= 0) {
+    const w = await build(opts[i], opts[i] === "lista" ? "medium" : "large");
+    if (LAST_ERR) { const e = new Alert(); e.title = "No se pudieron leer los datos"; e.message = LAST_ERR + "\n\nSe muestra la última copia guardada."; e.addAction("Vale"); await e.present(); }
+    opts[i] === "lista" ? await w.presentMedium() : await w.presentLarge();
+  }
 }
 Script.complete();
