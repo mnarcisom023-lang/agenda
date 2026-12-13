@@ -10,7 +10,7 @@ const API_KEY = "AIzaSyAdTFrJExDkrO5OxU2pF7y401lv8xPU4v4";
 const PROJECT = "agenda-88dc9";
 const APP_URL = "https://mnarcisom023-lang.github.io/agenda/";
 const KC = "agenda_widget_auth";
-const VERSION = "v8";
+const VERSION = "v9";
 let LAST_ERR = null;
 const CACHE = (() => { try { const fm = FileManager.local(); return { fm, path: fm.joinPath(fm.documentsDirectory(), "agenda-cache.json") }; } catch (e) { return null; } })();
 function saveCache(d) { try { if (CACHE) CACHE.fm.writeString(CACHE.path, JSON.stringify(d)); } catch (e) {} }
@@ -197,7 +197,8 @@ function viewList(w, D, P, fam) {
 function rowSmall(st, e, P, right, fs = 12, width = 0) {
   const r = st.addStack(); r.centerAlignContent(); r.spacing = 6;
   if (width) r.size = new Size(width, 0);
-  const dot = r.addStack(); dot.size = new Size(fs * 0.55, fs * 0.55); dot.cornerRadius = fs * 0.275; dot.backgroundColor = P.color(e.cal);
+  // tappable check circle in the calendar colour
+  const dot = r.addStack(); const ds = Math.round(fs * 0.95); dot.size = new Size(ds, ds); dot.cornerRadius = ds / 2; dot.borderWidth = 2; dot.borderColor = P.color(e.cal);
   const t = r.addText(e.title || ""); t.font = Font.mediumSystemFont(fs); t.textColor = INK; t.lineLimit = 1; t.minimumScaleFactor = 0.8;
   if (right) { r.addSpacer(); const x = r.addText(right[0]); x.font = Font.systemFont(fs * 0.8); x.textColor = right[1] || MUTE; x.lineLimit = 1; }
   return r;
@@ -212,15 +213,27 @@ async function markDone(s, id, done) {
 async function tapEvent(id) {
   const s = await session(); if (!s) return;
   const D = await loadAll(s), e = D.evs.find(x => x.id === id);
-  const a = new Alert();
-  if (!e) { a.title = "Ese evento ya no existe"; a.addAction("Vale"); await a.present(); return; }
-  a.title = e.title || "Evento"; a.message = [(D.cals[e.cal] || {}).name, e.date].filter(Boolean).join(" · ");
-  a.addAction(e.done ? "Marcar como pendiente" : "✓ Marcar como hecho"); a.addAction("Abrir en la agenda"); a.addCancelAction("Cancelar");
-  const i = await a.present();
-  if (i === 0) {
-    await markDone(s, id, !e.done);
-    const ok = new Alert(); ok.title = e.done ? "Vuelve a estar pendiente" : "¡Hecho!"; ok.message = "El widget se actualizará en unos instantes."; ok.addAction("Vale"); await ok.present();
-  } else if (i === 1) Safari.open(APP_URL + "#eventos");
+  if (!e) { const a = new Alert(); a.title = "Ese evento ya no existe"; a.addAction("Vale"); await a.present(); return; }
+  // tap = mark as done straight away, with the option to undo
+  await markDone(s, id, !e.done);
+  const ok = new Alert(); ok.title = e.done ? "Vuelve a estar pendiente" : "✓ Hecho"; ok.message = `«${e.title || "Evento"}»\nEl widget se actualizará en unos instantes.`;
+  ok.addAction("Vale"); ok.addAction("Deshacer"); ok.addAction("Abrir en la agenda");
+  const i = await ok.present();
+  if (i === 1) await markDone(s, id, !!e.done);
+  else if (i === 2) Safari.open(APP_URL + "#eventos");
+}
+async function completeFromApp() {
+  const s = await session(); if (!s) return;
+  for (;;) {
+    const D = await loadAll(s), P = prep(D);
+    const l = sortEvs(P.evs.filter(e => !e.done && !P.isSched(e)), D).slice(0, 25);
+    const a = new Alert(); a.title = "Marcar como hecho"; a.message = l.length ? "Toca un evento para completarlo." : "No tienes nada pendiente.";
+    for (const e of l) a.addAction(e.title || "Evento");
+    a.addCancelAction("Terminar");
+    const i = await a.present();
+    if (i < 0) return;
+    await markDone(s, l[i].id, true);
+  }
 }
 
 // ---- day: hour timeline
@@ -406,9 +419,11 @@ if (config.runsInWidget) {
   }
   const a = new Alert(); a.title = "Vista previa del widget"; a.message = "Elige qué ver. Después añade el widget a tu pantalla de inicio.";
   const opts = ["lista", "dia", "semana", "mes", "horario"]; for (const o of opts) a.addAction(o);
+  a.addAction("✓ Completar eventos");
   a.addDestructiveAction("Cerrar sesión"); a.addCancelAction("Salir");
   const i = await a.present();
-  if (i === opts.length) { Keychain.remove(KC); if (Keychain.contains(KC + "_cache")) Keychain.remove(KC + "_cache"); try { if (CACHE && CACHE.fm.fileExists(CACHE.path)) CACHE.fm.remove(CACHE.path); } catch (e) {} }
+  if (i === opts.length) await completeFromApp();
+  else if (i === opts.length + 1) { Keychain.remove(KC); if (Keychain.contains(KC + "_cache")) Keychain.remove(KC + "_cache"); try { if (CACHE && CACHE.fm.fileExists(CACHE.path)) CACHE.fm.remove(CACHE.path); } catch (e) {} }
   else if (i >= 0) {
     const w = await build(opts[i], opts[i] === "lista" ? "medium" : "large");
     if (LAST_ERR) { const e = new Alert(); e.title = "No se pudieron leer los datos"; e.message = LAST_ERR + "\n\nSe muestra la última copia guardada."; e.addAction("Vale"); await e.present(); }

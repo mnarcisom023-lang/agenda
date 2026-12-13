@@ -6,9 +6,9 @@ button{font:inherit;font-weight:700;background:#ec4a3c;color:#fff;border:0;borde
 <ol><li>Abre Scriptable, pulsa <b>+</b>, pega el script y ponle de nombre <b>Agenda</b> (tocando el título arriba).</li>
 <li>Pulsa ▶︎ para ejecutarlo y entra con tu correo y contraseña de la agenda. Puedes ver una vista previa.</li>
 <li>En la pantalla de inicio, mantén pulsado un hueco › <b>Editar › Añadir widget</b> › Scriptable, elige el tamaño y añádelo.</li>
-<li>Mantén pulsado el widget › <b>Editar widget</b>: en Script elige <b>Agenda</b>, en «When Interacting» elige <b>Open URL</b> y en Parameter escribe <code>lista</code> (mejor en tamaño mediano), <code>dia</code>, <code>semana</code>, <code>mes</code> o <code>horario</code> (solo tus clases).</li>
+<li>Mantén pulsado el widget › <b>Editar widget</b>: en Script elige <b>Agenda</b>, en «When Interacting» elige <b>Run Script</b> (no «Open URL», que impide tocar los eventos) y en Parameter escribe <code>lista</code> (mejor en tamaño mediano), <code>dia</code>, <code>semana</code>, <code>mes</code> o <code>horario</code> (solo tus clases).</li>
 <li>Cuando haya una versión nueva, vuelve aquí, copia el script y sustituye todo el texto. Abajo del widget de lista verás la versión (por ejemplo v8).</li>
-<li>En el widget de lista (mediano o grande) puedes tocar un evento para marcarlo como hecho.</li>
+<li>En el widget de lista (mediano o grande) toca un evento para marcarlo como hecho: se abre Scriptable un instante, lo marca y te deja deshacerlo. También puedes ejecutar el script y elegir «✓ Completar eventos».</li>
 <li>Repite para tener los dos widgets. Para filtrar por un calendario o grupo: <code>lista:Uni</code> o <code>semana:Cálculo</code>.</li></ol>
 <script>{let txt='';fetch('Agenda.js?t='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>txt=t);const b=document.getElementById('cp');b.onclick=()=>{if(!txt){location.href='Agenda.js';return}navigator.clipboard.writeText(txt).then(()=>{document.getElementById('ok').hidden=false},()=>{location.href='Agenda.js'})}}</script>
 </body></html>
