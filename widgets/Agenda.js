@@ -10,7 +10,7 @@ const API_KEY = "AIzaSyAdTFrJExDkrO5OxU2pF7y401lv8xPU4v4";
 const PROJECT = "agenda-88dc9";
 const APP_URL = "https://mnarcisom023-lang.github.io/agenda/";
 const KC = "agenda_widget_auth";
-const VERSION = "v9";
+const VERSION = "v10";
 let LAST_ERR = null;
 const CACHE = (() => { try { const fm = FileManager.local(); return { fm, path: fm.joinPath(fm.documentsDirectory(), "agenda-cache.json") }; } catch (e) { return null; } })();
 function saveCache(d) { try { if (CACHE) CACHE.fm.writeString(CACHE.path, JSON.stringify(d)); } catch (e) {} }
@@ -123,7 +123,8 @@ function row(st, e, P, size, right) {
   if (e.time && !P.isRange(e)) { const t = r.addText(e.time); t.font = Font.semiboldSystemFont(size - 1); t.textColor = MUTE; }
   const t = r.addText(e.title || ""); t.font = Font.mediumSystemFont(size); t.textColor = INK; t.lineLimit = 1;
   if (e.done) t.textOpacity = 0.45;
-  if (right) { r.addSpacer(); const x = r.addText(right[0]); x.font = Font.systemFont(size - 2); x.textColor = right[1] || MUTE; }
+  r.addSpacer(); // keeps every row aligned to the left
+  if (right) { const x = r.addText(right[0]); x.font = Font.systemFont(size - 2); x.textColor = right[1] || MUTE; }
 }
 function header(w, text, sub) {
   const h = w.addStack(); h.centerAlignContent();
@@ -186,7 +187,7 @@ function viewList(w, D, P, fam) {
     while (i < lines.length) {
       const L = lines[i], hh = lh(L, fs);
       if (used + hh > H || (L.h && used + hh + lh({}, fs) > H)) break;
-      if (L.h) { if (used) st.addSpacer(2); const h = st.addText(`${L.h.toUpperCase()} · ${L.n}`); h.font = Font.boldSystemFont(fs * 0.72); h.textColor = MUTE; }
+      if (L.h) { if (used) st.addSpacer(2); const hs = st.addStack(); if (colW) hs.size = new Size(colW, 0); const h = hs.addText(`${L.h.toUpperCase()} · ${L.n}`); h.font = Font.boldSystemFont(fs * 0.72); h.textColor = MUTE; hs.addSpacer(); }
       else { const row = rowSmall(st, L.e, P, whenText(L.e, D, P), fs, colW); if (fam !== "small") row.url = `scriptable:///run/${encodeURIComponent(Script.name())}?ev=${encodeURIComponent(L.e.id)}`; shown++; }
       i++; used += hh;
     }
@@ -200,7 +201,8 @@ function rowSmall(st, e, P, right, fs = 12, width = 0) {
   // tappable check circle in the calendar colour
   const dot = r.addStack(); const ds = Math.round(fs * 0.95); dot.size = new Size(ds, ds); dot.cornerRadius = ds / 2; dot.borderWidth = 2; dot.borderColor = P.color(e.cal);
   const t = r.addText(e.title || ""); t.font = Font.mediumSystemFont(fs); t.textColor = INK; t.lineLimit = 1; t.minimumScaleFactor = 0.8;
-  if (right) { r.addSpacer(); const x = r.addText(right[0]); x.font = Font.systemFont(fs * 0.8); x.textColor = right[1] || MUTE; x.lineLimit = 1; }
+  r.addSpacer(); // keeps every row aligned to the left
+  if (right) { const x = r.addText(right[0]); x.font = Font.systemFont(fs * 0.8); x.textColor = right[1] || MUTE; x.lineLimit = 1; }
   return r;
 }
 // mark an event as done (tap on a row of the list widget)
