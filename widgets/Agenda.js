@@ -10,7 +10,7 @@ const API_KEY = "AIzaSyAdTFrJExDkrO5OxU2pF7y401lv8xPU4v4";
 const PROJECT = "agenda-88dc9";
 const APP_URL = "https://mnarcisom023-lang.github.io/agenda/";
 const KC = "agenda_widget_auth";
-const VERSION = "v10";
+const VERSION = "v11";
 let LAST_ERR = null;
 const CACHE = (() => { try { const fm = FileManager.local(); return { fm, path: fm.joinPath(fm.documentsDirectory(), "agenda-cache.json") }; } catch (e) { return null; } })();
 function saveCache(d) { try { if (CACHE) CACHE.fm.writeString(CACHE.path, JSON.stringify(d)); } catch (e) {} }
@@ -110,7 +110,8 @@ function prep(D, filter) {
   const isRange = e => type(e) === "periodo", isSched = e => type(e) === "horario";
   const wd = k => (pd(k).getDay() + 6) % 7 + 1;
   // withSched: include weekly classes (only the day timeline and the schedule widget use them)
-  const on = (k, withSched) => evs.filter(e => isSched(e) ? (withSched && (e.days || []).includes(wd(k)) && (!e.date || k >= e.date) && (!e.end || k <= e.end))
+  const schedOn = (e, k) => e.repeat === false ? e.date === k : ((e.days || []).includes(wd(k)) && (!e.date || k >= e.date) && (!e.end || k <= e.end));
+  const on = (k, withSched) => evs.filter(e => isSched(e) ? (withSched && schedOn(e, k))
     : isRange(e) ? ((e.date || e.end) && k >= (e.date || e.end) && k <= (e.end || e.date)) : e.date === k)
     .sort((a, b) => isRange(a) - isRange(b) || (a.time || "99").localeCompare(b.time || "99"));
   return { evs, color, on, isRange, isSched };

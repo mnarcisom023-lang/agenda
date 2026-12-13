@@ -24,6 +24,11 @@ const catOf=id=>{const c=catAll()[id];return c&&!c.deleted?c:{name:'Sin categor�
 const isRange=e=>catOf(e.zone).type==='periodo';
 const isSched=e=>catOf(e.zone).type==='horario';
 const wdOf=k=>(pd(k).getDay()+6)%7+1; // 1=lunes … 7=domingo
+// a class: weekly (days + optional validity) or a single day (repeat:false + date)
+const schedOn=(e,key)=>e.repeat===false?e.date===key:(e.days||[]).includes(wdOf(key))&&(!e.date||key>=e.date)&&(!e.end||key<=e.end);
+const t2m=t=>{if(!t)return null;const[h,m]=t.split(':').map(Number);return h*60+(m||0)};
+const m2t=m=>{m=((m%1440)+1440)%1440;return pad(Math.floor(m/60))+':'+pad(m%60)};
+const durTxt=m=>m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+(m%60)+' min':'');
 const COLORS=['#ec4a3c','#f08a24','#e8b10e','#3aa757','#1a9e9a','#2f7de1','#5b5bd6','#a347d1','#d6409f','#7a6a58'];
 const LS='agenda.v1.';
 const S={cals:{},evs:{},groups:{},cats:{},view:'mes',cur:new Date(),hidden:new Set(),sel:new Set(),panel:'calendario',ready:false};
@@ -57,7 +62,7 @@ S.sort=lsGet('sort')||'fecha';
 function evOn(key,filter){
  return evList().filter(e=>{
   if(filter&&S.hidden.has(e.cal))return false;
-  if(isSched(e))return (e.days||[]).includes(wdOf(key))&&(!e.date||key>=e.date)&&(!e.end||key<=e.end);
+  if(isSched(e))return schedOn(e,key);
   if(isRange(e)){if(!e.date&&!e.end)return false;const a=e.date||e.end,b=e.end||e.date;return key>=a&&key<=b}
   return e.date===key;
  }).sort((a,b)=>isRange(a)-isRange(b)||(a.time||'99').localeCompare(b.time||'99')||a.title.localeCompare(b.title));
@@ -175,15 +180,18 @@ function rEvents(){
  const es=evList().filter(e=>sel.has(e.cal)&&(showDone||!e.done));
  const allCats=catList(),cats=allCats.filter(c=>c.type!=='horario'),known=new Set(allCats.map(c=>c.id));
  const orphan=es.filter(e=>!known.has(e.zone));
- const sched=evList().filter(e=>sel.has(e.cal)&&isSched(e)),schedCat=allCats.find(c=>c.type==='horario');
+ const sched=evList().filter(e=>isSched(e)),schedCat=allCats.find(c=>c.type==='horario');
+ const wk=monStart(S.schedWeek||new Date()),wkEnd=addD(wk,6);
  const secs=cats.map(c=>({...c,l:sortEvs(es.filter(e=>e.zone===c.id))}));
  if(orphan.length)secs.push({id:'',name:'Sin categoría',desc:'Eventos cuya categoría se eliminó. Ábrelos para asignarles otra.',l:sortEvs(orphan)});
  app.innerHTML=`<div class="bar"><h1>Eventos</h1><span class="spacer"></span><label class="sel"><span>Orden</span><select data-sort aria-label="Orden de la lista">${Object.entries(SORTS).map(([k,v])=>`<option value="${k}"${S.sort===k?' selected':''}>${v}</option>`).join('')}</select></label><button class="btn" data-act="cats">Categorías</button><button class="btn" data-act="wprefs">Widget de lista</button><button class="btn" data-act="showdone">${showDone?'Ocultar hechos':'Ver hechos'}</button></div>
  <p class="note">Elige uno o varios calendarios, o un grupo entero.${manual?' Arrastra cada evento por el asa ⋮⋮ para ordenarlo dentro de su categoría.':''}</p>
  <div data-mode="sel">${chips('sel')}</div>
  <div class="zones">${secs.map(z=>`<section class="zone"><header><h2>${esc(z.name)}</h2><span class="cnt">${z.l.length}</span><span class="spacer"></span>${z.id?`<button class="btn" data-act="newev" data-zone="${esc(z.id)}">+ Añadir</button>`:''}</header>${z.desc?`<p class="d">${esc(z.desc)}</p>`:''}<div class="zl" data-cat="${esc(z.id)}">${z.l.map(e=>listRow(e,manual)).join('')}</div>${z.l.length?'':'<span class="more">Nada por aquí.</span>'}</section>`).join('')}</div>
- ${schedCat?`<section class="schedsec"><div class="bar"><h2 class="gh">Horario semanal</h2><span class="spacer"></span><button class="btn" data-act="newev" data-zone="${esc(schedCat.id)}">+ Añadir clase</button></div><p class="note">Tus clases y horarios fijos. Salen en el calendario y en su propio widget, pero nunca como tareas.</p>
- <div class="sched">${WD.map((n,i)=>{const l=sched.filter(e=>(e.days||[]).includes(i+1)).sort((a,b)=>(a.time||'').localeCompare(b.time||''));return `<div class="sd"><h3>${n}</h3>${l.map(e=>`<button class="sb" style="--c:${esc(cal(e.cal).color)}" data-ev="${esc(e.id)}"><b>${esc(e.time||'')}${e.timeEnd?'–'+esc(e.timeEnd):''}</b><span>${esc(e.title)}</span>${e.place?`<small>${esc(e.place)}</small>`:''}</button>`).join('')||'<span class="more">—</span>'}</div>`}).join('')}</div></section>`:''}`;
+ ${schedCat?`<section class="schedsec"><div class="bar"><h2 class="gh">Horario semanal</h2><span class="spacer"></span><button class="btn pri" data-act="newev" data-zone="${esc(schedCat.id)}">+ Añadir clase</button></div>
+ <div class="bar"><button class="btn icon" data-wk="-1" aria-label="Semana anterior">‹</button><button class="btn" data-wk="0">Esta semana</button><button class="btn icon" data-wk="1" aria-label="Semana siguiente">›</button><span class="wkl">${wk.getDate()} ${esc(fmt(wk,{month:'short'}))} – ${wkEnd.getDate()} ${esc(fmt(wkEnd,{month:'short'}))}</span></div>
+ <p class="note">Tus clases de todos los calendarios. Salen en el calendario y en su widget (solo la semana actual), nunca como tareas.</p>
+ <div class="sched">${WD.map((n,i)=>{const k=ymd(addD(wk,i)),l=sched.filter(e=>schedOn(e,k)).sort((a,b)=>(a.time||'').localeCompare(b.time||''));return `<div class="sd${k===today()?' today':''}"><h3>${n} <span>${addD(wk,i).getDate()}</span></h3>${l.map(e=>`<button class="sb" style="--c:${esc(cal(e.cal).color)}" data-ev="${esc(e.id)}"><b>${esc(e.time||'')}${e.timeEnd?'–'+esc(e.timeEnd):''}</b><span>${esc(e.title)}</span>${e.place?`<small>${esc(e.place)}</small>`:''}</button>`).join('')||'<span class="more">—</span>'}</div>`}).join('')}</div></section>`:''}`;
  if(manual)app.querySelectorAll('.zl').forEach(el=>sortables.push(Sortable.create(el,{handle:'.grip',animation:150,ghostClass:'ghost',onEnd:()=>{
   [...el.querySelectorAll('[data-ev]')].forEach((n,i)=>{const id=n.dataset.ev,x=S.evs[id];if(x&&x.order!==i*1000){x.order=i*1000;setDoc(doc(fs,'users',uid,'evs',id),{...x}).catch(()=>flash('No se pudo guardar'))}});
  }})));
@@ -305,37 +313,70 @@ function calForm(id,grp){
   put('cals',id||nid(),{...(id?S.cals[id]:{}),name,color:f.color.value,start:f.start.value,end:f.end.value,desc:f.desc.value.trim(),group,updated:Date.now()});close()};
 }
 
+// ---- event form
+const DURS=[15,30,45,60,75,90,105,120,150,180,210,240,300,360,480];
+function timePick(name,val,optional){
+ const [h,m]=(val||'').split(':');const mins=[...Array(12)].map((_,i)=>pad(i*5));if(m&&!mins.includes(m))mins.push(m),mins.sort();
+ return `<div class="tp" data-tp="${name}"><select data-h aria-label="Hora">${optional?`<option value="">--</option>`:''}${[...Array(24)].map((_,i)=>`<option value="${pad(i)}"${h===pad(i)?' selected':''}>${pad(i)}</option>`).join('')}</select><b>:</b><select data-m aria-label="Minutos">${mins.map(x=>`<option value="${x}"${(m||'00')===x?' selected':''}>${x}</option>`).join('')}</select>${optional?`<button type="button" class="btn ghost xs" data-clear>Sin hora</button>`:''}</div>`;
+}
+function readTime(f,name){const tp=f.querySelector(`[data-tp="${name}"]`);const h=tp.querySelector('[data-h]').value;return h?h+':'+tp.querySelector('[data-m]').value:''}
 function evForm(id,preset={}){
  const cs=calList();if(!cs.length){calForm();return}
  const cats=catList();
  const firstSel=(preset.cal&&S.cals[preset.cal]?{id:preset.cal}:null)||calList().find(c=>S.sel.has(c.id))||cs[0];
- const e=id?{...S.evs[id]}:{title:'',cal:firstSel.id,zone:preset.zone||(catAll().pendiente&&!catAll().pendiente.deleted?'pendiente':(cats[0]||{}).id||''),date:preset.date||'',time:'',timeEnd:'',end:'',place:'',notes:'',done:false};
+ const defCat=preset.zone||(catAll().pendiente&&!catAll().pendiente.deleted?'pendiente':(cats[0]||{}).id||'');
+ const e=id?{...S.evs[id]}:{title:'',cal:firstSel.id,zone:defCat,date:preset.date||'',time:'',timeEnd:'',end:'',place:'',notes:'',done:false,days:preset.date?[wdOf(preset.date)]:[],repeat:true};
+ const dur0=e.time&&e.timeEnd?((t2m(e.timeEnd)-t2m(e.time))+1440)%1440||60:60;
+ if(!DURS.includes(dur0))DURS.push(dur0),DURS.sort((a,b)=>a-b);
  const back=()=>preset.back&&S.cals[preset.back]?calForm(preset.back):close();
- open(`<h2>${id?'Editar evento':'Nuevo evento'}</h2><form id="ef">
- <div class="f"><label for="et">Título</label><input id="et" name="title" required maxlength="120" value="${esc(e.title)}" placeholder="Ej.: Entregar práctica 2"></div>
- <div class="row2"><div class="f"><label for="ec">Calendario</label><select id="ec" name="cal">${cs.map(c=>`<option value="${esc(c.id)}"${c.id===e.cal?' selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
- <div class="f"><label for="ez">Categoría</label><select id="ez" name="zone">${cats.map(z=>`<option value="${esc(z.id)}"${z.id===e.zone?' selected':''}>${esc(z.name)}</option>`).join('')}${cats.some(z=>z.id===e.zone)?'':'<option value="" selected>Elige una…</option>'}</select></div></div>
- <div class="row2"><div class="f"><label for="ed" id="edl">Fecha</label><input type="date" id="ed" name="date" value="${esc(e.date)}"></div>
- <div class="f" data-z="periodo horario"><label for="ee">Hasta (opcional)</label><input type="date" id="ee" name="end" value="${esc(e.end)}"></div>
- <div class="f" data-z="fecha cita libre horario"><label for="eh" id="ehl">Hora</label><input type="time" id="eh" name="time" value="${esc(e.time)}"></div></div>
- <div class="f" data-z="horario"><label>Días de la semana</label><div class="wdays">${WD.map((n,i)=>`<label><input type="checkbox" name="wd" value="${i+1}"${(e.days||[]).includes(i+1)?' checked':''}><span>${n}</span></label>`).join('')}</div></div>
- <div class="row2" data-z="cita horario"><div class="f"><label for="eh2">Hora de fin</label><input type="time" id="eh2" name="timeEnd" value="${esc(e.timeEnd)}"></div><div class="f"><label for="ep">Lugar</label><input id="ep" name="place" value="${esc(e.place)}"></div></div>
- <div class="f"><label for="en">Notas</label><textarea id="en" name="notes" rows="3">${esc(e.notes)}</textarea></div>
- <div class="acts"><button class="btn pri" type="submit">Guardar</button><button class="btn" type="button" id="ex">Cancelar</button>${id?`<span class="spacer"></span><button class="btn ghost danger" type="button" id="edel">Eliminar</button>`:''}</div></form>`);
- const f=dlg.querySelector('#ef');
- const sync=()=>{const t=catOf(f.zone.value).type;dlg.querySelectorAll('[data-z]').forEach(x=>x.hidden=!x.dataset.z.split(' ').includes(t));
-  dlg.querySelector('#edl').textContent={fecha:'Fecha límite',cita:'Día',periodo:'Desde (opcional)',libre:'Fecha (opcional)',horario:'Desde (opcional)'}[t];
-  dlg.querySelector('#ehl').textContent=t==='cita'||t==='horario'?'Hora de inicio':'Hora (opcional)';
-  f.date.required=t==='fecha'||t==='cita';f.time.required=t==='horario'};
- f.zone.onchange=sync;sync();
- dlg.querySelector('#ex').onclick=back;
+ const t0=catOf(e.zone).type;
+ const quick=`<div class="qd"><button type="button" class="qchip" data-q="0">Hoy</button><button type="button" class="qchip" data-q="1">Mañana</button><button type="button" class="qchip" data-q="7">En una semana</button><button type="button" class="qchip" data-q="">Sin fecha</button></div>`;
+ open(`<div class="dh2"><h2>${id?'Editar evento':'Nuevo evento'}</h2><button type="button" class="btn icon ghost" id="ex" aria-label="Cerrar">✕</button></div><form id="ef" novalidate>
+ <input class="big" id="et" name="title" required maxlength="120" value="${esc(e.title)}" placeholder="¿Qué tienes que hacer?" autocomplete="off">
+ <div class="grp"><div class="gl">Calendario</div><div class="opts">${cs.map(c=>`<label class="opt" style="--c:${esc(c.color)}"><input type="radio" name="cal" value="${esc(c.id)}"${c.id===e.cal?' checked':''}><span><i></i>${esc(c.name)}</span></label>`).join('')}</div></div>
+ <div class="grp"><div class="gl">Categoría</div><div class="opts">${cats.map(z=>`<label class="opt"><input type="radio" name="zone" value="${esc(z.id)}"${z.id===e.zone?' checked':''}><span>${z.type==='horario'?'🕑 ':''}${esc(z.name)}</span></label>`).join('')}</div></div>
+ <div class="grp when"><div class="gl">Cuándo</div>
+  <div data-z="horario"><div class="seg2"><label><input type="radio" name="rep" value="week"${e.repeat!==false?' checked':''}><span>Cada semana</span></label><label><input type="radio" name="rep" value="once"${e.repeat===false?' checked':''}><span>Solo un día</span></label></div></div>
+  <div class="f" data-z="horario-week"><label>Días de la semana</label><div class="wdays">${WD.map((n,i)=>`<label><input type="checkbox" name="wd" value="${i+1}"${(e.days||[]).includes(i+1)?' checked':''}><span>${n}</span></label>`).join('')}</div></div>
+  <div class="f" data-z="fecha cita libre horario-once"><label for="ed" id="edl">Fecha</label>${quick}<input type="date" id="ed" name="date" value="${esc(e.repeat===false||t0!=='horario'?e.date:'')}"></div>
+  <div class="row2" data-z="periodo"><div class="f"><label for="rs">Desde (opcional)</label><input type="date" id="rs" name="rstart" value="${esc(t0==='periodo'?e.date:'')}"></div><div class="f"><label for="re">Hasta (opcional)</label><input type="date" id="re" name="rend" value="${esc(t0==='periodo'?e.end:'')}"></div></div>
+  <div class="row2"><div class="f full" data-z="fecha libre"><label>Hora (opcional)</label>${timePick('topt',e.time,true)}</div>
+   <div class="f" data-z="cita horario"><label>Hora de inicio</label>${timePick('time',e.time||'09:00',false)}</div>
+   <div class="f" data-z="cita horario"><label for="du">Duración</label><select id="du" name="dur">${DURS.map(d=>`<option value="${d}"${d===dur0?' selected':''}>${durTxt(d)}</option>`).join('')}</select></div></div>
+  <p class="note endt" data-z="cita horario" id="endt"></p>
+  <div class="f" data-z="cita horario"><label for="ep">Lugar (opcional)</label><input id="ep" name="place" value="${esc(e.place)}" placeholder="Ej.: Aula 3.2"></div>
+  <details data-z="horario-week"${t0==='horario'&&(e.date||e.end)?' open':''}><summary>Válido solo entre unas fechas</summary><div class="row2"><div class="f"><label for="vs">Desde</label><input type="date" id="vs" name="vstart" value="${esc(t0==='horario'&&e.repeat!==false?e.date:'')}"></div><div class="f"><label for="ve">Hasta</label><input type="date" id="ve" name="vend" value="${esc(t0==='horario'&&e.repeat!==false?e.end:'')}"></div></div></details>
+ </div>
+ <div class="f"><label for="en">Notas</label><textarea id="en" name="notes" rows="2" placeholder="Opcional">${esc(e.notes)}</textarea></div>
+ <p class="err" id="eerr" role="alert"></p>
+ <div class="foot">${id?`<button class="btn ghost danger" type="button" id="edel">Eliminar</button>`:''}<span class="spacer"></span><button class="btn" type="button" id="ex2">Cancelar</button><button class="btn pri" type="submit">Guardar</button></div></form>`);
+ const f=dlg.querySelector('#ef'),err=dlg.querySelector('#eerr');
+ const val=n=>(f.querySelector(`[name="${n}"]:checked`)||{}).value;
+ const sync=()=>{const t=catOf(val('zone')).type,rep=val('rep')||'week';const tok=new Set([t,t==='horario'?'horario-'+rep:'']);
+  dlg.querySelectorAll('[data-z]').forEach(x=>x.hidden=!x.dataset.z.split(' ').some(z=>tok.has(z)));
+  dlg.querySelector('#edl').textContent={fecha:'Fecha límite',cita:'Día',libre:'Fecha (opcional)',horario:'Día'}[t]||'Fecha';
+  dlg.querySelector('.qd [data-q=""]').hidden=t!=='libre';
+  const st=t2m(readTime(f,'time')),d=+f.dur.value;dlg.querySelector('#endt').textContent=st==null?'':'Termina a las '+m2t(st+d);
+  err.textContent=''};
+ f.addEventListener('change',sync);sync();
+ dlg.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{f.date.value=b.dataset.q===''?'':ymd(addD(new Date(),+b.dataset.q));sync()});
+ dlg.querySelectorAll('[data-clear]').forEach(b=>b.onclick=()=>{b.parentNode.querySelector('[data-h]').value='';sync()});
+ dlg.querySelector('#ex').onclick=back;dlg.querySelector('#ex2').onclick=back;
  const d=dlg.querySelector('#edel');if(d)d.onclick=()=>confirmBox('¿Eliminar «'+e.title+'»?','Eliminar',()=>{del('evs',id);if(preset.back)setTimeout(back,0)});
- f.onsubmit=ev=>{ev.preventDefault();const z=f.zone.value,t=catOf(z).type,title=f.title.value.trim();if(!title)return;if(!z){f.zone.focus();return}
-  const days=[...f.querySelectorAll('[name=wd]:checked')].map(x=>+x.value);
-  if(t==='horario'&&!days.length){const w=f.querySelector('.wdays');w.classList.add('err');w.scrollIntoView({block:'center'});return}
-  const o={...(id?S.evs[id]:{created:Date.now()}),title,cal:f.cal.value,zone:z,date:f.date.value,time:t==='periodo'?'':f.time.value,timeEnd:t==='cita'||t==='horario'?f.timeEnd.value:'',end:t==='periodo'||t==='horario'?f.end.value:'',place:t==='cita'||t==='horario'?f.place.value.trim():'',days:t==='horario'?days:[],notes:f.notes.value.trim(),done:!!e.done,updated:Date.now()};
-  if(o.end&&o.date&&o.end<o.date)[o.date,o.end]=[o.end,o.date];
-  put('evs',id||nid(),o);back()};
+ const fail=(m,el)=>{err.textContent=m;if(el){el.focus&&el.focus();el.scrollIntoView({block:'center',behavior:'smooth'})}};
+ f.onsubmit=ev=>{ev.preventDefault();const z=val('zone'),t=catOf(z).type,title=f.title.value.trim(),calId=val('cal');
+  if(!title)return fail('Ponle un título.',f.title);
+  if(!z)return fail('Elige una categoría.');
+  const o={...(id?S.evs[id]:{created:Date.now()}),title,cal:calId,zone:z,notes:f.notes.value.trim(),done:!!e.done,updated:Date.now(),date:'',end:'',time:'',timeEnd:'',place:'',days:[],repeat:true};
+  const st=readTime(f,'time'),dur=+f.dur.value;
+  if(t==='fecha'||t==='libre'){o.date=f.date.value;o.time=readTime(f,'topt');if(t==='fecha'&&!o.date)return fail('Elige la fecha límite.',f.date)}
+  else if(t==='cita'){o.date=f.date.value;if(!o.date)return fail('Elige el día.',f.date);o.time=st;o.timeEnd=m2t(t2m(st)+dur);o.place=f.place.value.trim()}
+  else if(t==='periodo'){o.date=f.rstart.value;o.end=f.rend.value;if(o.end&&o.date&&o.end<o.date)[o.date,o.end]=[o.end,o.date]}
+  else if(t==='horario'){o.time=st;o.timeEnd=m2t(t2m(st)+dur);o.place=f.place.value.trim();o.done=false;
+   if((val('rep')||'week')==='once'){o.repeat=false;o.date=f.date.value;if(!o.date)return fail('Elige el día de la clase.',f.date)}
+   else{o.days=[...f.querySelectorAll('[name=wd]:checked')].map(x=>+x.value);if(!o.days.length)return fail('Elige al menos un día de la semana.',f.querySelector('.wdays'));o.date=f.vstart.value;o.end=f.vend.value;if(o.end&&o.date&&o.end<o.date)[o.date,o.end]=[o.end,o.date]}}
+  put('evs',id||nid(),o);back();
+  if(t==='horario'&&!preset.back)flash('Clase guardada en tu horario semanal')};
 }
 
 // ---- events
@@ -358,6 +399,7 @@ app.addEventListener('click',e=>{
  if(ds.act==='newcal'){calForm();return}
  if(ds.newevcal){evForm(null,{cal:ds.newevcal});return}
  if(ds.act==='cats'){catsDlg();return}
+ if(ds.wk!==undefined){const n=+ds.wk;S.schedWeek=n?addD(monStart(S.schedWeek||new Date()),7*n):new Date();render();return}
  if(ds.act==='wprefs'){wprefsDlg();return}
  if(ds.act==='export'){exportData();return}
  if(ds.act==='import'){importData();return}
