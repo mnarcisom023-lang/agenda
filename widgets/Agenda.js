@@ -352,7 +352,8 @@ async function build(param, fam) {
   else if (mode === "horario") viewSched(w, D, P, fam);
   else viewList(w, D, P, fam);
   w.addSpacer();
-  w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
+  if (mode === "lista") { const now = new Date(); const u = w.addText(`act. ${pad(now.getHours())}:${pad(now.getMinutes())}`); u.font = Font.systemFont(8); u.textColor = MUTE; u.rightAlignText(); }
+  w.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000);
   return w;
 }
 
