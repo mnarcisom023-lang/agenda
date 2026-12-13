@@ -11,13 +11,14 @@ const PROJECT = "agenda-88dc9";
 const APP_URL = "https://mnarcisom023-lang.github.io/agenda/";
 const KC = "agenda_widget_auth";
 
-const BG = Color.dynamic(new Color("#ffffff"), new Color("#121215"));
-const INK = Color.dynamic(new Color("#16161a"), new Color("#f1f0ec"));
-const MUTE = Color.dynamic(new Color("#6b6a66"), new Color("#9d9ca3"));
+// Fixed dark look: iOS does not reliably tell widgets whether dark mode is on, so text is always light on dark
+const BG = new Color("#16161b");
+const INK = new Color("#ffffff");
+const MUTE = new Color("#a3a2a9");
 const ACC = new Color("#ec4a3c");
 const DEF_CATS = { entrega: { name: "Entregas", type: "fecha", order: 1 }, presencial: { name: "Presenciales", type: "cita", order: 2 }, continuo: { name: "En curso", type: "periodo", order: 3 }, pendiente: { name: "Pendientes", type: "libre", order: 4 }, otro: { name: "Otros", type: "libre", order: 5 }, horario: { name: "Horario", type: "horario", order: 6 } };
-const DARK = Device.isUsingDarkAppearance();
-const dINK = new Color(DARK ? "#f1f0ec" : "#16161a"), dMUTE = new Color(DARK ? "#9d9ca3" : "#6b6a66"), dLINE = new Color(DARK ? "#2c2c33" : "#e4e2dd");
+const DARK = true;
+const dINK = new Color(DARK ? "#ffffff" : "#16161a"), dMUTE = new Color(DARK ? "#a3a2a9" : "#6b6a66"), dLINE = new Color(DARK ? "#2c2c33" : "#e4e2dd");
 
 // ---------- auth ----------
 async function post(url, body, form) {
