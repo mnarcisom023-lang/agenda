@@ -10,7 +10,7 @@ const API_KEY = "AIzaSyAdTFrJExDkrO5OxU2pF7y401lv8xPU4v4";
 const PROJECT = "agenda-88dc9";
 const APP_URL = "https://mnarcisom023-lang.github.io/agenda/";
 const KC = "agenda_widget_auth";
-const VERSION = "v6";
+const VERSION = "v7";
 let LAST_ERR = null;
 const CACHE = (() => { try { const fm = FileManager.local(); return { fm, path: fm.joinPath(fm.documentsDirectory(), "agenda-cache.json") }; } catch (e) { return null; } })();
 function saveCache(d) { try { if (CACHE) CACHE.fm.writeString(CACHE.path, JSON.stringify(d)); } catch (e) {} }
@@ -164,34 +164,42 @@ function viewList(w, D, P, fam) {
   // lines: category header + its events
   const lines = [];
   for (const [name, l] of groups) { if (!l.length) continue; lines.push({ h: name, n: l.length }); for (const e of l) lines.push({ e }); }
-  const cols = fam === "small" ? 1 : 2, per = { small: 7, medium: 7, large: 17, extraLarge: 17 }[fam] || 7;
   const top = w.addStack(); top.centerAlignContent();
-  const t = top.addText("Por hacer"); t.font = Font.boldSystemFont(14); t.textColor = INK;
-  top.addSpacer(); const c = top.addText(String(pend.length)); c.font = Font.semiboldSystemFont(12); c.textColor = ACC;
+  const t = top.addText("Por hacer"); t.font = Font.boldSystemFont(15); t.textColor = INK;
+  top.addSpacer(); const c = top.addText(String(pend.length)); c.font = Font.semiboldSystemFont(13); c.textColor = ACC;
   w.addSpacer(4);
-  if (!lines.length) { const x = w.addText("Nada pendiente 🎉"); x.textColor = MUTE; x.font = Font.systemFont(13); return; }
+  if (!lines.length) { const x = w.addText("Nada pendiente 🎉"); x.textColor = MUTE; x.font = Font.systemFont(14); return; }
+  // fit the text to the widget: biggest font that fits in 1 column, else 2 columns
+  const W = { small: 130, medium: 310, large: 310, extraLarge: 650 }[fam] || 310;
+  const H = ({ small: 134, medium: 134, large: 330, extraLarge: 330 }[fam] || 134) - 38;
+  const lh = (L, fs) => L.h ? fs * 0.78 * 1.25 + 2 : fs * 1.25 + 3;
+  const total = fs => lines.reduce((a, L) => a + lh(L, fs), 0);
+  let fs = 17, cols = 1;
+  while (fs > 11 && total(fs) > H) fs -= 0.5;
+  if (total(fs) > H && fam !== "small") { cols = 2; fs = 15; while (fs > 10.5 && total(fs) > 2 * H * 0.94) fs -= 0.5; }
+  const colW = cols === 1 ? W : (W - 12) / 2;
   const body = w.addStack(); body.spacing = 12; body.topAlignContent();
   let i = 0, shown = 0;
   for (let col = 0; col < cols && i < lines.length; col++) {
-    const st = body.addStack(); st.layoutVertically(); st.spacing = 2;
+    const st = body.addStack(); st.layoutVertically(); st.size = new Size(colW, 0);
     let used = 0;
-    if (lines[i] && lines[i].e && col > 0) { /* continuing a category in the next column */ }
-    while (i < lines.length && used < per) {
-      const L = lines[i];
-      if (L.h) { if (used >= per - 1) break; const h = st.addText(`${L.h.toUpperCase()} · ${L.n}`); h.font = Font.boldSystemFont(9.5); h.textColor = MUTE; }
-      else { rowSmall(st, L.e, P, whenText(L.e, D, P)); shown++; }
-      i++; used++;
+    while (i < lines.length) {
+      const L = lines[i], hh = lh(L, fs);
+      if (used + hh > H || (L.h && used + hh + lh({}, fs) > H)) break;
+      if (L.h) { if (used) st.addSpacer(2); const h = st.addText(`${L.h.toUpperCase()} · ${L.n}`); h.font = Font.boldSystemFont(fs * 0.72); h.textColor = MUTE; }
+      else { rowSmall(st, L.e, P, whenText(L.e, D, P), fs, colW); shown++; }
+      i++; used += hh;
     }
-    if (cols === 2) st.size = new Size(fam === "small" ? 0 : (fam === "medium" ? 147 : 147), 0);
   }
   const rest = pend.length - shown;
-  if (rest > 0) { w.addSpacer(2); const m = w.addText(`+${rest} más`); m.font = Font.systemFont(10); m.textColor = MUTE; }
+  if (rest > 0) { const m = w.addText(`+${rest} más`); m.font = Font.systemFont(10); m.textColor = MUTE; }
 }
-function rowSmall(st, e, P, right) {
-  const r = st.addStack(); r.centerAlignContent(); r.spacing = 5;
-  const dot = r.addStack(); dot.size = new Size(7, 7); dot.cornerRadius = 3.5; dot.backgroundColor = P.color(e.cal);
-  const t = r.addText(e.title || ""); t.font = Font.mediumSystemFont(12); t.textColor = INK; t.lineLimit = 1;
-  if (right) { r.addSpacer(); const x = r.addText(right[0]); x.font = Font.systemFont(10); x.textColor = right[1] || MUTE; x.lineLimit = 1; }
+function rowSmall(st, e, P, right, fs = 12, width = 0) {
+  const r = st.addStack(); r.centerAlignContent(); r.spacing = 6;
+  if (width) r.size = new Size(width, 0);
+  const dot = r.addStack(); dot.size = new Size(fs * 0.55, fs * 0.55); dot.cornerRadius = fs * 0.275; dot.backgroundColor = P.color(e.cal);
+  const t = r.addText(e.title || ""); t.font = Font.mediumSystemFont(fs); t.textColor = INK; t.lineLimit = 1; t.minimumScaleFactor = 0.8;
+  if (right) { r.addSpacer(); const x = r.addText(right[0]); x.font = Font.systemFont(fs * 0.8); x.textColor = right[1] || MUTE; x.lineLimit = 1; }
 }
 
 // ---- day: hour timeline
