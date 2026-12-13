@@ -9,17 +9,21 @@ const fs=initializeFirestore(fb,{localCache:persistentLocalCache({tabManager:per
 let unsubs=[];
 
 // categories: built-in defaults (can be renamed, reordered or hidden) + the ones you create
-const TYPES={fecha:'Con fecha límite',cita:'Cita con día, hora y lugar',periodo:'Durante un periodo (sin fecha fija)',libre:'Fecha opcional'};
+const TYPES={fecha:'Con fecha límite',cita:'Cita con día, hora y lugar',periodo:'Durante un periodo (sin fecha fija)',libre:'Fecha opcional',horario:'Horario semanal (clases; no es una tarea)'};
+const WD=['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
 const DEF_CATS={
  entrega:{name:'Entregas',type:'fecha',desc:'Cosas con fecha límite de entrega.',order:1},
  presencial:{name:'Presenciales',type:'cita',desc:'Clases, citas y reuniones.',order:2},
  continuo:{name:'En curso',type:'periodo',desc:'Cosas que quiero ir haciendo durante un tiempo.',order:3},
  pendiente:{name:'Pendientes',type:'libre',desc:'Tareas por hacer, con o sin fecha.',order:4},
- otro:{name:'Otros',type:'libre',desc:'Todo lo demás.',order:5}};
+ otro:{name:'Otros',type:'libre',desc:'Todo lo demás.',order:5},
+ horario:{name:'Horario',type:'horario',desc:'Clases y horarios que se repiten cada semana.',order:6}};
 const catAll=()=>{const o={};for(const[k,v] of Object.entries(DEF_CATS))o[k]={...v};for(const[k,v] of Object.entries(S.cats))o[k]={...(o[k]||{}),...v};return o};
 const catList=()=>Object.entries(catAll()).filter(([,c])=>!c.deleted).map(([id,c])=>({id,...c})).sort((a,b)=>(a.order??99)-(b.order??99)||a.name.localeCompare(b.name));
 const catOf=id=>{const c=catAll()[id];return c&&!c.deleted?c:{name:'Sin categoría',type:'libre',desc:''}};
 const isRange=e=>catOf(e.zone).type==='periodo';
+const isSched=e=>catOf(e.zone).type==='horario';
+const wdOf=k=>(pd(k).getDay()+6)%7+1; // 1=lunes … 7=domingo
 const COLORS=['#ec4a3c','#f08a24','#e8b10e','#3aa757','#1a9e9a','#2f7de1','#5b5bd6','#a347d1','#d6409f','#7a6a58'];
 const LS='agenda.v1.';
 const S={cals:{},evs:{},groups:{},cats:{},view:'mes',cur:new Date(),hidden:new Set(),sel:new Set(),panel:'calendario',ready:false};
@@ -53,6 +57,7 @@ S.sort=lsGet('sort')||'fecha';
 function evOn(key,filter){
  return evList().filter(e=>{
   if(filter&&S.hidden.has(e.cal))return false;
+  if(isSched(e))return (e.days||[]).includes(wdOf(key))&&(!e.date||key>=e.date)&&(!e.end||key<=e.end);
   if(isRange(e)){if(!e.date&&!e.end)return false;const a=e.date||e.end,b=e.end||e.date;return key>=a&&key<=b}
   return e.date===key;
  }).sort((a,b)=>isRange(a)-isRange(b)||(a.time||'99').localeCompare(b.time||'99')||a.title.localeCompare(b.title));
@@ -139,6 +144,7 @@ function rCal(){
 }
 
 function itemRow(e){const c=cal(e.cal);
+ if(isSched(e))return `<div class="item sched" style="--c:${esc(c.color)}" data-ev="${esc(e.id)}"><span class="clk">🕑</span><div><div class="t">${esc(e.title)}</div><div class="m">${[catOf(e.zone).name,c.name,e.place].filter(Boolean).map(esc).join(' · ')}</div></div><span class="tm">${esc(e.time||'')}${e.timeEnd?'<br><span class="m">'+esc(e.timeEnd)+'</span>':''}</span></div>`;
  const meta=[catOf(e.zone).name,c.name,e.place,isRange(e)&&(e.date||e.end)?`${e.date?fmt(pd(e.date),{day:'numeric',month:'short'}):'…'} → ${e.end?fmt(pd(e.end),{day:'numeric',month:'short'}):'…'}`:''].filter(Boolean).map(esc).join(' · ');
  return `<div class="item${e.done?' done':''}" style="--c:${esc(c.color)}" data-ev="${esc(e.id)}"><button class="chk${e.done?' on':''}" data-done="${esc(e.id)}" aria-label="Marcar hecho">${chk(e.done)}</button><div><div class="t">${esc(e.title)}</div><div class="m">${meta}</div>${S.dens==='detallado'&&e.notes?`<div class="m nt">${esc(e.notes)}</div>`:''}</div><span class="tm">${esc(e.time||'')}${e.timeEnd?'<br><span class="m">'+esc(e.timeEnd)+'</span>':''}</span></div>`}
 
@@ -167,17 +173,35 @@ function rEvents(){
  const sel=S.sel.size?S.sel:new Set(cs.map(c=>c.id));
  const showDone=lsGet('showDone')??false,manual=S.sort==='manual';
  const es=evList().filter(e=>sel.has(e.cal)&&(showDone||!e.done));
- const cats=catList(),known=new Set(cats.map(c=>c.id));
+ const allCats=catList(),cats=allCats.filter(c=>c.type!=='horario'),known=new Set(allCats.map(c=>c.id));
  const orphan=es.filter(e=>!known.has(e.zone));
+ const sched=evList().filter(e=>sel.has(e.cal)&&isSched(e)),schedCat=allCats.find(c=>c.type==='horario');
  const secs=cats.map(c=>({...c,l:sortEvs(es.filter(e=>e.zone===c.id))}));
  if(orphan.length)secs.push({id:'',name:'Sin categoría',desc:'Eventos cuya categoría se eliminó. Ábrelos para asignarles otra.',l:sortEvs(orphan)});
- app.innerHTML=`<div class="bar"><h1>Eventos</h1><span class="spacer"></span><label class="sel"><span>Orden</span><select data-sort aria-label="Orden de la lista">${Object.entries(SORTS).map(([k,v])=>`<option value="${k}"${S.sort===k?' selected':''}>${v}</option>`).join('')}</select></label><button class="btn" data-act="cats">Categorías</button><button class="btn" data-act="showdone">${showDone?'Ocultar hechos':'Ver hechos'}</button></div>
+ app.innerHTML=`<div class="bar"><h1>Eventos</h1><span class="spacer"></span><label class="sel"><span>Orden</span><select data-sort aria-label="Orden de la lista">${Object.entries(SORTS).map(([k,v])=>`<option value="${k}"${S.sort===k?' selected':''}>${v}</option>`).join('')}</select></label><button class="btn" data-act="cats">Categorías</button><button class="btn" data-act="wprefs">Widget de lista</button><button class="btn" data-act="showdone">${showDone?'Ocultar hechos':'Ver hechos'}</button></div>
  <p class="note">Elige uno o varios calendarios, o un grupo entero.${manual?' Arrastra cada evento por el asa ⋮⋮ para ordenarlo dentro de su categoría.':''}</p>
  <div data-mode="sel">${chips('sel')}</div>
- <div class="zones">${secs.map(z=>`<section class="zone"><header><h2>${esc(z.name)}</h2><span class="cnt">${z.l.length}</span><span class="spacer"></span>${z.id?`<button class="btn" data-act="newev" data-zone="${esc(z.id)}">+ Añadir</button>`:''}</header>${z.desc?`<p class="d">${esc(z.desc)}</p>`:''}<div class="zl" data-cat="${esc(z.id)}">${z.l.map(e=>listRow(e,manual)).join('')}</div>${z.l.length?'':'<span class="more">Nada por aquí.</span>'}</section>`).join('')}</div>`;
+ <div class="zones">${secs.map(z=>`<section class="zone"><header><h2>${esc(z.name)}</h2><span class="cnt">${z.l.length}</span><span class="spacer"></span>${z.id?`<button class="btn" data-act="newev" data-zone="${esc(z.id)}">+ Añadir</button>`:''}</header>${z.desc?`<p class="d">${esc(z.desc)}</p>`:''}<div class="zl" data-cat="${esc(z.id)}">${z.l.map(e=>listRow(e,manual)).join('')}</div>${z.l.length?'':'<span class="more">Nada por aquí.</span>'}</section>`).join('')}</div>
+ ${schedCat?`<section class="schedsec"><div class="bar"><h2 class="gh">Horario semanal</h2><span class="spacer"></span><button class="btn" data-act="newev" data-zone="${esc(schedCat.id)}">+ Añadir clase</button></div><p class="note">Tus clases y horarios fijos. Salen en el calendario y en su propio widget, pero nunca como tareas.</p>
+ <div class="sched">${WD.map((n,i)=>{const l=sched.filter(e=>(e.days||[]).includes(i+1)).sort((a,b)=>(a.time||'').localeCompare(b.time||''));return `<div class="sd"><h3>${n}</h3>${l.map(e=>`<button class="sb" style="--c:${esc(cal(e.cal).color)}" data-ev="${esc(e.id)}"><b>${esc(e.time||'')}${e.timeEnd?'–'+esc(e.timeEnd):''}</b><span>${esc(e.title)}</span>${e.place?`<small>${esc(e.place)}</small>`:''}</button>`).join('')||'<span class="more">—</span>'}</div>`}).join('')}</div></section>`:''}`;
  if(manual)app.querySelectorAll('.zl').forEach(el=>sortables.push(Sortable.create(el,{handle:'.grip',animation:150,ghostClass:'ghost',onEnd:()=>{
   [...el.querySelectorAll('[data-ev]')].forEach((n,i)=>{const id=n.dataset.ev,x=S.evs[id];if(x&&x.order!==i*1000){x.order=i*1000;setDoc(doc(fs,'users',uid,'evs',id),{...x}).catch(()=>flash('No se pudo guardar'))}});
  }})));
+}
+
+// ---- widget de lista: qué categorías y calendarios se muestran (se guarda en tu cuenta)
+function wprefsDlg(){
+ const ex=S.prefs||{},xc=new Set(ex.wExCats||[]),xl=new Set(ex.wExCals||[]);
+ const cats=catList().filter(c=>c.type!=='horario');
+ const box=(name,id,label,color,on)=>`<label class="ck"><input type="checkbox" name="${name}" value="${esc(id)}"${on?' checked':''}>${color?`<i style="--c:${esc(color)}"></i>`:''}<span>${esc(label)}</span></label>`;
+ open(`<h2>Widget de lista</h2><p class="note">Marca lo que quieres ver en el widget de lista del iPhone. Las categorías y calendarios nuevos aparecen marcados. Los horarios nunca salen en la lista.</p><form id="wf">
+ <h3 class="sh">Categorías</h3><div class="cks">${cats.map(c=>box('cat',c.id,c.name,'',!xc.has(c.id))).join('')}</div>
+ <h3 class="sh">Calendarios</h3><div class="cks">${calList().map(c=>box('cal',c.id,c.name,c.color,!xl.has(c.id))).join('')}</div>
+ <div class="acts"><button class="btn pri" type="submit">Guardar</button><button class="btn" type="button" id="wx">Cancelar</button></div></form>`);
+ const f=dlg.querySelector('#wf');dlg.querySelector('#wx').onclick=close;
+ f.onsubmit=e=>{e.preventDefault();const un=n=>[...f.querySelectorAll(`[name=${n}]`)].filter(x=>!x.checked).map(x=>x.value);
+  S.prefs={...(S.prefs||{}),wExCats:un('cat'),wExCals:un('cal')};
+  setDoc(doc(fs,'users',uid,'prefs','ui'),{wExCats:S.prefs.wExCats,wExCals:S.prefs.wExCals,updated:Date.now()},{merge:true}).then(()=>flash('Widget actualizado'),()=>flash('No se pudo guardar'));close()};
 }
 
 // ---- categories manager
@@ -258,7 +282,7 @@ function confirmBox(msg,yes,fn){open(`<h2>${esc(msg)}</h2><div class="acts"><but
 
 function calForm(id,grp){
  const c=id?S.cals[id]:{name:'',color:COLORS[Object.keys(S.cals).length%COLORS.length],start:'',end:'',desc:'',group:grp||''};
- const mine=id?sortEvs(evList().filter(e=>e.cal===id&&!e.done)):[];
+ const mine=id?sortEvs(evList().filter(e=>e.cal===id&&!e.done&&!isSched(e))):[];
  open(`<h2>${id?'Editar calendario':'Nuevo calendario'}</h2><form id="cf">
  <div class="f"><label for="cn1">Nombre</label><input id="cn1" name="name" required maxlength="60" value="${esc(c.name)}" placeholder="Ej.: Universidad"></div>
  <div class="f"><label for="cg">Grupo</label><select id="cg" name="group"><option value="">Sin grupo</option>${grpList().map(g=>`<option value="${esc(g.id)}"${g.id===c.group?' selected':''}>${esc(g.name)}</option>`).join('')}<option value="__new">Crear grupo nuevo…</option></select><input name="newgroup" maxlength="40" placeholder="Nombre del grupo nuevo, p. ej. Uni" hidden></div>
@@ -292,21 +316,24 @@ function evForm(id,preset={}){
  <div class="row2"><div class="f"><label for="ec">Calendario</label><select id="ec" name="cal">${cs.map(c=>`<option value="${esc(c.id)}"${c.id===e.cal?' selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
  <div class="f"><label for="ez">Categoría</label><select id="ez" name="zone">${cats.map(z=>`<option value="${esc(z.id)}"${z.id===e.zone?' selected':''}>${esc(z.name)}</option>`).join('')}${cats.some(z=>z.id===e.zone)?'':'<option value="" selected>Elige una…</option>'}</select></div></div>
  <div class="row2"><div class="f"><label for="ed" id="edl">Fecha</label><input type="date" id="ed" name="date" value="${esc(e.date)}"></div>
- <div class="f" data-z="periodo"><label for="ee">Hasta</label><input type="date" id="ee" name="end" value="${esc(e.end)}"></div>
- <div class="f" data-z="fecha cita libre"><label for="eh" id="ehl">Hora</label><input type="time" id="eh" name="time" value="${esc(e.time)}"></div></div>
- <div class="row2" data-z="cita"><div class="f"><label for="eh2">Hora de fin</label><input type="time" id="eh2" name="timeEnd" value="${esc(e.timeEnd)}"></div><div class="f"><label for="ep">Lugar</label><input id="ep" name="place" value="${esc(e.place)}"></div></div>
+ <div class="f" data-z="periodo horario"><label for="ee">Hasta (opcional)</label><input type="date" id="ee" name="end" value="${esc(e.end)}"></div>
+ <div class="f" data-z="fecha cita libre horario"><label for="eh" id="ehl">Hora</label><input type="time" id="eh" name="time" value="${esc(e.time)}"></div></div>
+ <div class="f" data-z="horario"><label>Días de la semana</label><div class="wdays">${WD.map((n,i)=>`<label><input type="checkbox" name="wd" value="${i+1}"${(e.days||[]).includes(i+1)?' checked':''}><span>${n}</span></label>`).join('')}</div></div>
+ <div class="row2" data-z="cita horario"><div class="f"><label for="eh2">Hora de fin</label><input type="time" id="eh2" name="timeEnd" value="${esc(e.timeEnd)}"></div><div class="f"><label for="ep">Lugar</label><input id="ep" name="place" value="${esc(e.place)}"></div></div>
  <div class="f"><label for="en">Notas</label><textarea id="en" name="notes" rows="3">${esc(e.notes)}</textarea></div>
  <div class="acts"><button class="btn pri" type="submit">Guardar</button><button class="btn" type="button" id="ex">Cancelar</button>${id?`<span class="spacer"></span><button class="btn ghost danger" type="button" id="edel">Eliminar</button>`:''}</div></form>`);
  const f=dlg.querySelector('#ef');
  const sync=()=>{const t=catOf(f.zone.value).type;dlg.querySelectorAll('[data-z]').forEach(x=>x.hidden=!x.dataset.z.split(' ').includes(t));
-  dlg.querySelector('#edl').textContent={fecha:'Fecha límite',cita:'Día',periodo:'Desde (opcional)',libre:'Fecha (opcional)'}[t];
-  dlg.querySelector('#ehl').textContent=t==='cita'?'Hora de inicio':'Hora (opcional)';
-  f.date.required=t==='fecha'||t==='cita'};
+  dlg.querySelector('#edl').textContent={fecha:'Fecha límite',cita:'Día',periodo:'Desde (opcional)',libre:'Fecha (opcional)',horario:'Desde (opcional)'}[t];
+  dlg.querySelector('#ehl').textContent=t==='cita'||t==='horario'?'Hora de inicio':'Hora (opcional)';
+  f.date.required=t==='fecha'||t==='cita';f.time.required=t==='horario'};
  f.zone.onchange=sync;sync();
  dlg.querySelector('#ex').onclick=back;
  const d=dlg.querySelector('#edel');if(d)d.onclick=()=>confirmBox('¿Eliminar «'+e.title+'»?','Eliminar',()=>{del('evs',id);if(preset.back)setTimeout(back,0)});
  f.onsubmit=ev=>{ev.preventDefault();const z=f.zone.value,t=catOf(z).type,title=f.title.value.trim();if(!title)return;if(!z){f.zone.focus();return}
-  const o={...(id?S.evs[id]:{created:Date.now()}),title,cal:f.cal.value,zone:z,date:f.date.value,time:t==='periodo'?'':f.time.value,timeEnd:t==='cita'?f.timeEnd.value:'',end:t==='periodo'?f.end.value:'',place:t==='cita'?f.place.value.trim():'',notes:f.notes.value.trim(),done:!!e.done,updated:Date.now()};
+  const days=[...f.querySelectorAll('[name=wd]:checked')].map(x=>+x.value);
+  if(t==='horario'&&!days.length){const w=f.querySelector('.wdays');w.classList.add('err');w.scrollIntoView({block:'center'});return}
+  const o={...(id?S.evs[id]:{created:Date.now()}),title,cal:f.cal.value,zone:z,date:f.date.value,time:t==='periodo'?'':f.time.value,timeEnd:t==='cita'||t==='horario'?f.timeEnd.value:'',end:t==='periodo'||t==='horario'?f.end.value:'',place:t==='cita'||t==='horario'?f.place.value.trim():'',days:t==='horario'?days:[],notes:f.notes.value.trim(),done:!!e.done,updated:Date.now()};
   if(o.end&&o.date&&o.end<o.date)[o.date,o.end]=[o.end,o.date];
   put('evs',id||nid(),o);back()};
 }
@@ -331,6 +358,7 @@ app.addEventListener('click',e=>{
  if(ds.act==='newcal'){calForm();return}
  if(ds.newevcal){evForm(null,{cal:ds.newevcal});return}
  if(ds.act==='cats'){catsDlg();return}
+ if(ds.act==='wprefs'){wprefsDlg();return}
  if(ds.act==='export'){exportData();return}
  if(ds.act==='import'){importData();return}
  if(ds.act==='newev'){evForm(null,{zone:ds.zone,date:ds.date});return}
@@ -365,6 +393,6 @@ onAuthStateChanged(auth,u=>{
   const o={};snap.docs.forEach(x=>{o[x.id]=x.data()});S[c]=o;got[c]=true;
   if(got.cals&&got.evs&&got.groups&&got.cats){S.ready=true;syncEl.textContent=snap.metadata.fromCache?'Sin conexión':'Sincronizado'}
   render()},err=>{syncEl.textContent='Error de sincronización';console.error(err)}));
- unsubs.push(onSnapshot(doc(fs,'users',uid,'prefs','ui'),snap=>{const p=snap.exists()?snap.data():null;if(p&&p.sort&&p.sort!==S.sort){S.sort=p.sort;lsSet('sort',S.sort);render()}},()=>{}));
+ unsubs.push(onSnapshot(doc(fs,'users',uid,'prefs','ui'),snap=>{const p=snap.exists()?snap.data():null;S.prefs=p||{};if(p&&p.sort&&p.sort!==S.sort){S.sort=p.sort;lsSet('sort',S.sort);render()}},()=>{}));
 });
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});

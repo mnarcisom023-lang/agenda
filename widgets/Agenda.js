@@ -2,6 +2,7 @@
 // Parámetro del widget (mantén pulsado el widget › Editar widget › Parameter):
 //   lista            → eventos por hacer, por categorías y con el mismo orden que la app (mejor en tamaño mediano)
 //   dia | semana | mes → calendario
+//   horario          → solo tus clases de la semana
 //   Puedes filtrar por calendario o grupo con dos puntos, p. ej.  lista:Uni  o  semana:Cálculo
 // La primera vez, ejecuta el script dentro de Scriptable para iniciar sesión.
 
@@ -14,7 +15,7 @@ const BG = Color.dynamic(new Color("#ffffff"), new Color("#121215"));
 const INK = Color.dynamic(new Color("#16161a"), new Color("#f1f0ec"));
 const MUTE = Color.dynamic(new Color("#6b6a66"), new Color("#9d9ca3"));
 const ACC = new Color("#ec4a3c");
-const DEF_CATS = { entrega: { name: "Entregas", type: "fecha", order: 1 }, presencial: { name: "Presenciales", type: "cita", order: 2 }, continuo: { name: "En curso", type: "periodo", order: 3 }, pendiente: { name: "Pendientes", type: "libre", order: 4 }, otro: { name: "Otros", type: "libre", order: 5 } };
+const DEF_CATS = { entrega: { name: "Entregas", type: "fecha", order: 1 }, presencial: { name: "Presenciales", type: "cita", order: 2 }, continuo: { name: "En curso", type: "periodo", order: 3 }, pendiente: { name: "Pendientes", type: "libre", order: 4 }, otro: { name: "Otros", type: "libre", order: 5 }, horario: { name: "Horario", type: "horario", order: 6 } };
 const DARK = Device.isUsingDarkAppearance();
 const dINK = new Color(DARK ? "#f1f0ec" : "#16161a"), dMUTE = new Color(DARK ? "#9d9ca3" : "#6b6a66"), dLINE = new Color(DARK ? "#2c2c33" : "#e4e2dd");
 
@@ -77,7 +78,7 @@ async function coll(s, name) {
 async function loadAll(s) {
   const [cals, evs, groups, cats, prefs] = await Promise.all(["cals", "evs", "groups", "cats", "prefs"].map(c => coll(s, c)));
   const C = {}; for (const k in DEF_CATS) C[k] = { ...DEF_CATS[k] }; for (const k in cats) C[k] = { ...(C[k] || {}), ...cats[k] };
-  const data = { cals, groups, cats: C, sort: (prefs.ui || {}).sort || "fecha", evs: Object.entries(evs).map(([id, e]) => ({ id, ...e })) };
+  const data = { cals, groups, cats: C, sort: (prefs.ui || {}).sort || "fecha", wExCats: (prefs.ui || {}).wExCats || [], wExCals: (prefs.ui || {}).wExCals || [], evs: Object.entries(evs).map(([id, e]) => ({ id, ...e })) };
   Keychain.set(KC + "_cache", JSON.stringify(data));
   return data;
 }
@@ -99,10 +100,14 @@ function prep(D, filter) {
     const f = norm(filter);
     evs = evs.filter(e => { const c = D.cals[e.cal]; const g = D.groups[c.group]; return norm(c.name) === f || (g && norm(g.name) === f); });
   }
-  const isRange = e => ((D.cats[e.zone] || {}).type) === "periodo";
-  const on = k => evs.filter(e => isRange(e) ? ((e.date || e.end) && k >= (e.date || e.end) && k <= (e.end || e.date)) : e.date === k)
+  const type = e => (D.cats[e.zone] || {}).type;
+  const isRange = e => type(e) === "periodo", isSched = e => type(e) === "horario";
+  const wd = k => (pd(k).getDay() + 6) % 7 + 1;
+  // withSched: include weekly classes (only the day timeline and the schedule widget use them)
+  const on = (k, withSched) => evs.filter(e => isSched(e) ? (withSched && (e.days || []).includes(wd(k)) && (!e.date || k >= e.date) && (!e.end || k <= e.end))
+    : isRange(e) ? ((e.date || e.end) && k >= (e.date || e.end) && k <= (e.end || e.date)) : e.date === k)
     .sort((a, b) => isRange(a) - isRange(b) || (a.time || "99").localeCompare(b.time || "99"));
-  return { evs, color, on, isRange };
+  return { evs, color, on, isRange, isSched };
 }
 
 // ---------- drawing ----------
@@ -143,11 +148,13 @@ function whenText(e, D, P) {
   const d = pd(e.date); return [`${d.getDate()} ${MON[d.getMonth()]}`];
 }
 function viewList(w, D, P, fam) {
-  const cats = Object.entries(D.cats).filter(([, c]) => !c.deleted).sort((a, b) => (a[1].order ?? 99) - (b[1].order ?? 99) || a[1].name.localeCompare(b[1].name));
-  const pend = P.evs.filter(e => !e.done);
+  const xc = new Set(D.wExCats || []), xl = new Set(D.wExCals || []);
+  const cats = Object.entries(D.cats).filter(([k, c]) => !c.deleted && c.type !== "horario" && !xc.has(k)).sort((a, b) => (a[1].order ?? 99) - (b[1].order ?? 99) || a[1].name.localeCompare(b[1].name));
+  const allKnown = new Set(Object.keys(D.cats).filter(k => !D.cats[k].deleted));
+  const pend = P.evs.filter(e => !e.done && !P.isSched(e) && !xl.has(e.cal) && (!allKnown.has(e.zone) || !xc.has(e.zone)));
   const known = new Set(cats.map(([k]) => k));
   const groups = cats.map(([k, c]) => [c.name, sortEvs(pend.filter(e => e.zone === k), D)]);
-  const orphan = pend.filter(e => !known.has(e.zone)); if (orphan.length) groups.push(["Sin categoría", sortEvs(orphan, D)]);
+  const orphan = pend.filter(e => !allKnown.has(e.zone)); if (orphan.length) groups.push(["Sin categoría", sortEvs(orphan, D)]);
   // lines: category header + its events
   const lines = [];
   for (const [name, l] of groups) { if (!l.length) continue; lines.push({ h: name, n: l.length }); for (const e of l) lines.push({ e }); }
@@ -184,7 +191,7 @@ function rowSmall(st, e, P, right) {
 // ---- day: hour timeline
 const hm = s => { if (!s) return null; const [h, m] = s.split(":").map(Number); return h + (m || 0) / 60; };
 function dayImage(D, P, W, H, full) {
-  const d = new Date(), l = P.on(ymd(d)).filter(e => !e.done || true);
+  const d = new Date(), l = P.on(ymd(d), true);
   const timed = l.filter(e => e.time && !P.isRange(e)), allday = l.filter(e => !e.time || P.isRange(e));
   let h0 = 7, h1 = 23;
   for (const e of timed) { h0 = Math.min(h0, Math.floor(hm(e.time))); h1 = Math.max(h1, Math.ceil(hm(e.timeEnd) || hm(e.time) + 1)); }
@@ -231,6 +238,55 @@ function viewDay(w, D, P, fam) {
   const img = w.addImage(dayImage(D, P, sz[0], sz[1], fam === "large" || fam === "extraLarge")); img.imageSize = new Size(sz[0], sz[1]);
 }
 
+// ---- schedule (horario): only weekly classes, one column per day with a time axis
+function schedImage(D, P, W, H) {
+  const sched = P.evs.filter(e => P.isSched(e) && e.time);
+  const now = new Date(), todayK = ymd(now), monday = addD(now, -((now.getDay() + 6) % 7));
+  const active = (e, k) => (!e.date || k >= e.date) && (!e.end || k <= e.end);
+  let days = [1, 2, 3, 4, 5]; for (const d of [6, 7]) if (sched.some(e => (e.days || []).includes(d))) days.push(d);
+  let h0 = 24, h1 = 0; for (const e of sched) { h0 = Math.min(h0, Math.floor(hm(e.time))); h1 = Math.max(h1, Math.ceil(hm(e.timeEnd) || hm(e.time) + 1)); }
+  if (h0 >= h1) { h0 = 8; h1 = 14; }
+  const dc = new DrawContext(); dc.size = new Size(W, H); dc.opaque = false; dc.respectScreenScale = true;
+  const lab = 24, head = 14, cw = (W - lab) / days.length, rowH = (H - head) / (h1 - h0);
+  days.forEach((d, i) => {
+    const x = lab + i * cw, k = ymd(addD(monday, d - 1)), isT = k === todayK;
+    if (isT) { dc.setFillColor(new Color("#ec4a3c", 0.1)); dc.fill(new Rect(x, 0, cw, H)); }
+    dc.setTextAlignedCenter(); dc.setFont(Font.boldSystemFont(10)); dc.setTextColor(isT ? ACC : dMUTE);
+    dc.drawTextInRect(DOW[d % 7], new Rect(x, 0, cw, 12));
+  });
+  const step = rowH < 9 ? 3 : rowH < 14 ? 2 : 1;
+  for (let h = h0; h <= h1; h++) {
+    const yy = head + (h - h0) * rowH;
+    dc.setFillColor(dLINE); dc.fill(new Rect(lab, yy, W - lab, 0.5));
+    if ((h - h0) % step === 0 && h < h1) { dc.setTextAlignedLeft(); dc.setFont(Font.systemFont(8.5)); dc.setTextColor(dMUTE); dc.drawTextInRect(`${h}h`, new Rect(0, yy - 1, lab - 2, 10)); }
+  }
+  days.forEach((d, i) => {
+    const x = lab + i * cw, k = ymd(addD(monday, d - 1));
+    const l = sched.filter(e => (e.days || []).includes(d) && active(e, k)).map(e => ({ e, a: hm(e.time), b: Math.max(hm(e.timeEnd) || hm(e.time) + 1, hm(e.time) + 0.5) })).sort((p, q) => p.a - q.a);
+    const lanes = []; for (const z of l) { let j = lanes.findIndex(end => end <= z.a); if (j < 0) { j = lanes.length; lanes.push(0); } lanes[j] = z.b; z.k = j; }
+    const lw = (cw - 2) / Math.max(1, lanes.length);
+    for (const z of l) {
+      const r = new Rect(x + 1 + z.k * lw, head + (z.a - h0) * rowH + 0.5, lw - 1.5, (z.b - z.a) * rowH - 1), c = P.color(z.e.cal);
+      dc.setFillColor(new Color(c.hex, 0.32)); dc.fill(r);
+      dc.setFillColor(c); dc.fill(new Rect(r.x, r.y, 2, r.height));
+      dc.setTextAlignedLeft(); dc.setTextColor(dINK);
+      const fs = r.height > 22 ? 9 : 8;
+      dc.setFont(Font.semiboldSystemFont(fs));
+      dc.drawTextInRect(z.e.title || "", new Rect(r.x + 3.5, r.y + 1, r.width - 4, Math.min(r.height - 1, fs * 2 + 4)));
+      if (r.height > 34 && z.e.place) { dc.setFont(Font.systemFont(7.5)); dc.setTextColor(dMUTE); dc.drawTextInRect(z.e.place, new Rect(r.x + 3.5, r.y + r.height - 11, r.width - 4, 10)); }
+    }
+  });
+  const nh = now.getHours() + now.getMinutes() / 60, ti = days.indexOf((now.getDay() + 6) % 7 + 1);
+  if (ti >= 0 && nh >= h0 && nh <= h1) { const yy = head + (nh - h0) * rowH; dc.setFillColor(ACC); dc.fill(new Rect(lab + ti * cw, yy - 0.75, cw, 1.5)); }
+  return dc.getImage();
+}
+function viewSched(w, D, P, fam) {
+  w.setPadding(10, 12, 10, 12);
+  if (!P.evs.some(e => P.isSched(e))) { header(w, "Horario"); const t = w.addText("Añade tus clases en la app: Eventos › Horario semanal."); t.font = Font.systemFont(12); t.textColor = MUTE; return; }
+  const sz = { small: [134, 138], medium: [314, 138], large: [314, 330], extraLarge: [314, 330] }[fam] || [314, 138];
+  const img = w.addImage(schedImage(D, P, sz[0], sz[1])); img.imageSize = new Size(sz[0], sz[1]);
+}
+
 // ---- week: one column per day
 function weekImage(D, P, W, H, fs) {
   const dc = new DrawContext(); dc.size = new Size(W, H); dc.opaque = false; dc.respectScreenScale = true;
@@ -262,51 +318,56 @@ function viewWeek(w, D, P, fam) {
   const sz = { small: [134, 116, 7], medium: [310, 116, 8], large: [310, 300, 9], extraLarge: [310, 300, 9] }[fam] || [310, 116, 8];
   const img = w.addImage(weekImage(D, P, sz[0], sz[1], sz[2])); img.imageSize = new Size(sz[0], sz[1]);
 }
-function monthImage(P, W, H) {
+function monthImage(P, W, H, big) {
   const now = new Date(), y = now.getFullYear(), m = now.getMonth();
   const first = new Date(y, m, 1), off = (first.getDay() + 6) % 7, n = new Date(y, m + 1, 0).getDate();
   const rows = Math.ceil((off + n) / 7);
   const dc = new DrawContext(); dc.size = new Size(W, H); dc.opaque = false; dc.respectScreenScale = true;
-  const top = 16, cw = W / 7, ch = (H - top) / rows, fs = Math.min(13, ch * 0.5);
+  // title + weekday row
+  dc.setTextAlignedLeft(); dc.setFont(Font.boldSystemFont(big ? 15 : 13)); dc.setTextColor(dINK);
+  dc.drawTextInRect(`${MONL[m]} ${y}`, new Rect(2, 0, W, 18));
+  const tH = big ? 20 : 16, wH = 13, top = tH + wH, cw = W / 7, ch = (H - top) / rows;
   dc.setFont(Font.semiboldSystemFont(10)); dc.setTextAlignedCenter();
-  ["L", "M", "X", "J", "V", "S", "D"].forEach((x, i) => { dc.setTextColor(dMUTE); dc.drawTextInRect(x, new Rect(i * cw, 0, cw, 14)); });
+  ["L", "M", "X", "J", "V", "S", "D"].forEach((x, i) => { dc.setTextColor(i > 4 ? ACC : dMUTE); dc.drawTextInRect(x, new Rect(i * cw, tH, cw, wH)); });
+  for (let r = 1; r < rows; r++) { dc.setFillColor(dLINE); dc.fill(new Rect(0, top + r * ch, W, 0.5)); }
+  const nf = big ? 13 : Math.min(13, ch * 0.62);
   for (let i = 1; i <= n; i++) {
     const p = off + i - 1, cx = (p % 7) * cw, cy = top + Math.floor(p / 7) * ch;
-    const k = ymd(new Date(y, m, i)), l = P.on(k);
-    const today = i === now.getDate();
-    if (today) { dc.setFillColor(ACC); const r = fs + 6; dc.fillEllipse(new Rect(cx + cw / 2 - r / 2, cy + 1, r, r)); }
-    dc.setFont(today ? Font.boldSystemFont(fs) : Font.mediumSystemFont(fs));
-    dc.setTextColor(today ? Color.white() : dINK);
-    dc.drawTextInRect(String(i), new Rect(cx, cy + 3, cw, fs + 4));
-    const dots = l.slice(0, 3), ds = 4, gap = 2, tw = dots.length * ds + (dots.length - 1) * gap;
-    dots.forEach((e, j) => { dc.setFillColor(P.color(e.cal)); dc.fillEllipse(new Rect(cx + cw / 2 - tw / 2 + j * (ds + gap), cy + fs + 9, ds, ds)); });
+    const l = P.on(ymd(new Date(y, m, i))), isT = i === now.getDate();
+    if (big) {
+      // number on top, then event names
+      const nr = new Rect(cx + cw / 2 - 10, cy + 2, 20, 17);
+      if (isT) { dc.setFillColor(ACC); dc.fillEllipse(new Rect(cx + cw / 2 - 9.5, cy + 1.5, 19, 19)); }
+      dc.setTextAlignedCenter(); dc.setFont(Font.boldSystemFont(nf)); dc.setTextColor(isT ? Color.white() : dINK);
+      dc.drawTextInRect(String(i), new Rect(cx, cy + 3, cw, 16));
+      const slotH = 11, room = Math.max(0, Math.floor((ch - 23) / (slotH + 1)));
+      const shown = l.length > room ? room - 1 : room;
+      dc.setTextAlignedLeft();
+      l.slice(0, Math.max(0, shown)).forEach((e, j) => {
+        const r = new Rect(cx + 1.5, cy + 22 + j * (slotH + 1), cw - 3, slotH), c = P.color(e.cal);
+        dc.setFillColor(new Color(c.hex, P.isRange(e) ? 0.16 : 0.32)); dc.fill(r);
+        dc.setFillColor(c); dc.fill(new Rect(r.x, r.y, 2, slotH));
+        dc.setFont(Font.mediumSystemFont(8.5)); dc.setTextColor(dINK);
+        dc.drawTextInRect(e.title || "", new Rect(r.x + 3.5, r.y, r.width - 4, slotH));
+      });
+      if (l.length > room && room > 0) { dc.setTextAlignedCenter(); dc.setFont(Font.semiboldSystemFont(8.5)); dc.setTextColor(dMUTE); dc.drawTextInRect(`+${l.length - shown}`, new Rect(cx, cy + 22 + shown * (slotH + 1), cw, slotH)); }
+    } else {
+      // number + coloured dots underneath
+      const r = Math.min(ch - 6, nf + 6);
+      if (isT) { dc.setFillColor(ACC); dc.fillEllipse(new Rect(cx + cw / 2 - r / 2, cy + 0.5, r, r)); }
+      dc.setTextAlignedCenter(); dc.setFont(isT || l.length ? Font.boldSystemFont(nf) : Font.mediumSystemFont(nf));
+      dc.setTextColor(isT ? Color.white() : dINK);
+      dc.drawTextInRect(String(i), new Rect(cx, cy + 0.5 + (r - nf) / 2 - 1.5, cw, nf + 4));
+      const dots = l.slice(0, 4), ds = 4, gap = 2, tw = dots.length * ds + (dots.length - 1) * gap;
+      dots.forEach((e, j) => { dc.setFillColor(P.color(e.cal)); dc.fillEllipse(new Rect(cx + cw / 2 - tw / 2 + j * (ds + gap), cy + r + 1, ds, ds)); });
+    }
   }
   return dc.getImage();
 }
 function viewMonth(w, D, P, fam) {
-  const now = new Date();
-  header(w, `${MONL[now.getMonth()]} ${now.getFullYear()}`);
-  if (fam === "medium") {
-    const s = w.addStack(); s.spacing = 10;
-    const img = s.addImage(monthImage(P, 150, 112)); img.imageSize = new Size(150, 112);
-    const r = s.addStack(); r.layoutVertically();
-    const up = upcoming(P, 5); if (!up.length) { const t = r.addText("Sin eventos próximos"); t.font = Font.systemFont(12); t.textColor = MUTE; }
-    for (const [d, e] of up) { row(r, e, P, 11, [d]); r.addSpacer(3); }
-  } else if (fam === "small") {
-    const img = w.addImage(monthImage(P, 134, 112)); img.imageSize = new Size(134, 112);
-  } else {
-    const img = w.addImage(monthImage(P, 310, 190)); img.imageSize = new Size(310, 190);
-    w.addSpacer(8);
-    for (const [d, e] of upcoming(P, 6)) { row(w, e, P, 12, [d]); w.addSpacer(3); }
-  }
-}
-function upcoming(P, n) {
-  const out = [];
-  for (let i = 0; i < 60 && out.length < n; i++) {
-    const d = addD(new Date(), i);
-    for (const e of P.on(ymd(d))) { if (P.isRange(e) || e.done) continue; out.push([i === 0 ? "hoy" : `${d.getDate()} ${MON[d.getMonth()]}`, e]); if (out.length >= n) break; }
-  }
-  return out;
+  w.setPadding(10, 12, 10, 12);
+  const sz = { small: [134, 134, false], medium: [314, 138, false], large: [314, 330, true], extraLarge: [314, 330, true] }[fam] || [314, 138, false];
+  const img = w.addImage(monthImage(P, sz[0], sz[1], sz[2])); img.imageSize = new Size(sz[0], sz[1]);
 }
 
 // ---------- main ----------
@@ -328,6 +389,7 @@ async function build(param, fam) {
   if (mode === "dia") viewDay(w, D, P, fam);
   else if (mode === "semana") viewWeek(w, D, P, fam);
   else if (mode === "mes") viewMonth(w, D, P, fam);
+  else if (mode === "horario") viewSched(w, D, P, fam);
   else viewList(w, D, P, fam);
   w.addSpacer();
   w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
@@ -342,7 +404,7 @@ if (config.runsInWidget) {
     catch (e) { const a = new Alert(); a.title = "No se pudo entrar"; a.message = e.message; a.addAction("Vale"); await a.present(); return Script.complete(); }
   }
   const a = new Alert(); a.title = "Vista previa del widget"; a.message = "Elige qué ver. Después añade el widget a tu pantalla de inicio.";
-  const opts = ["lista", "dia", "semana", "mes"]; for (const o of opts) a.addAction(o);
+  const opts = ["lista", "dia", "semana", "mes", "horario"]; for (const o of opts) a.addAction(o);
   a.addDestructiveAction("Cerrar sesión"); a.addCancelAction("Salir");
   const i = await a.present();
   if (i === opts.length) { Keychain.remove(KC); if (Keychain.contains(KC + "_cache")) Keychain.remove(KC + "_cache"); }
