@@ -10,7 +10,7 @@ const API_KEY = "AIzaSyAdTFrJExDkrO5OxU2pF7y401lv8xPU4v4";
 const PROJECT = "agenda-88dc9";
 const APP_URL = "https://mnarcisom023-lang.github.io/agenda/";
 const KC = "agenda_widget_auth";
-const VERSION = "v11";
+const VERSION = "v12";
 let LAST_ERR = null;
 const CACHE = (() => { try { const fm = FileManager.local(); return { fm, path: fm.joinPath(fm.documentsDirectory(), "agenda-cache.json") }; } catch (e) { return null; } })();
 function saveCache(d) { try { if (CACHE) CACHE.fm.writeString(CACHE.path, JSON.stringify(d)); } catch (e) {} }
@@ -290,12 +290,48 @@ function viewDay(w, D, P, fam) {
 }
 
 // ---- schedule (horario): same as the week widget, only weekly classes
+// monday of the week to show: this week, or next week on Saturday and Sunday
+function schedMonday() { const n = new Date(), wd = (n.getDay() + 6) % 7; const m = addD(n, -wd); m.setHours(0, 0, 0, 0); return wd >= 5 ? addD(m, 7) : m; }
+function schedImage(D, P, W, H) {
+  const mon = schedMonday(), todayK = ymd(new Date());
+  const list = i => P.on(ymd(addD(mon, i)), true).filter(e => P.isSched(e));
+  // Monday–Friday always; Saturday/Sunday only if they have classes → wider columns
+  const days = [0, 1, 2, 3, 4].concat([5, 6].filter(i => list(i).length));
+  const dc = new DrawContext(); dc.size = new Size(W, H); dc.opaque = false; dc.respectScreenScale = true;
+  const cw = W / days.length, head = 28, gap = 3;
+  const maxN = Math.max(1, ...days.map(i => list(i).length));
+  // block height: as big as fits, between 2 and 4 lines of text
+  const bh = Math.max(26, Math.min(58, (H - head - gap * (maxN - 1)) / maxN));
+  const fsName = bh >= 44 ? 11 : bh >= 34 ? 10 : 9, fsTime = fsName - 1.5;
+  days.forEach((i, col) => {
+    const day = addD(mon, i), k = ymd(day), x = col * cw, isT = k === todayK;
+    if (isT) { dc.setFillColor(new Color("#ec4a3c", 0.14)); dc.fill(new Rect(x + 1, 0, cw - 2, H)); }
+    if (col) { dc.setFillColor(dLINE); dc.fill(new Rect(x, 0, 0.6, H)); }
+    dc.setTextAlignedCenter();
+    dc.setFont(Font.semiboldSystemFont(9.5)); dc.setTextColor(isT ? ACC : dMUTE); dc.drawTextInRect(DOW[day.getDay()], new Rect(x, 0, cw, 12));
+    dc.setFont(Font.boldSystemFont(13)); dc.setTextColor(isT ? ACC : dINK); dc.drawTextInRect(String(day.getDate()), new Rect(x, 11, cw, 15));
+    const l = list(i), room = Math.max(1, Math.floor((H - head + gap) / (bh + gap)));
+    l.slice(0, room).forEach((e, j) => {
+      const y = head + j * (bh + gap), c = P.color(e.cal), r = new Rect(x + 2, y, cw - 4, bh);
+      dc.setFillColor(new Color(c.hex, 0.34)); dc.fill(r);
+      dc.setFillColor(c); dc.fill(new Rect(r.x, r.y, 2.5, bh));
+      dc.setTextAlignedLeft();
+      dc.setFont(Font.semiboldSystemFont(fsTime)); dc.setTextColor(dMUTE);
+      dc.drawTextInRect(e.time || "", new Rect(r.x + 4.5, y + 2, r.width - 5, fsTime + 3));
+      dc.setFont(Font.boldSystemFont(fsName)); dc.setTextColor(dINK);
+      dc.drawTextInRect(e.title || "", new Rect(r.x + 4.5, y + fsTime + 4, r.width - 6, bh - fsTime - 5));
+    });
+    if (l.length > room) { dc.setTextAlignedCenter(); dc.setFont(Font.boldSystemFont(9)); dc.setTextColor(ACC); dc.drawTextInRect(`+${l.length - room}`, new Rect(x, H - 11, cw, 11)); }
+  });
+  return dc.getImage();
+}
 function viewSched(w, D, P, fam) {
-  const s0 = addD(new Date(), -((new Date().getDay() + 6) % 7)), e0 = addD(s0, 6);
-  header(w, `Horario · ${s0.getDate()}–${e0.getDate()} ${MON[e0.getMonth()]}`);
+  w.setPadding(10, 12, 10, 12);
+  const s0 = schedMonday(), e0 = addD(s0, 6), next = s0 > new Date();
+  header(w, `Horario · ${s0.getDate()}–${e0.getDate()} ${MON[e0.getMonth()]}${next ? " (próxima)" : ""}`);
   if (!P.evs.some(e => P.isSched(e))) { const t = w.addText("Añade tus clases en la app: Eventos › Horario semanal."); t.font = Font.systemFont(12); t.textColor = MUTE; return; }
-  const sz = { small: [134, 116, 7], medium: [310, 116, 8], large: [310, 300, 9], extraLarge: [310, 300, 9] }[fam] || [310, 116, 8];
-  const img = w.addImage(weekImage(D, P, sz[0], sz[1], sz[2], true)); img.imageSize = new Size(sz[0], sz[1]);
+  const sz = { small: [134, 112], medium: [314, 112], large: [314, 300], extraLarge: [314, 300] }[fam] || [314, 112];
+  const img = w.addImage(schedImage(D, P, sz[0], sz[1])); img.imageSize = new Size(sz[0], sz[1]);
 }
 
 // ---- week: one column per day
