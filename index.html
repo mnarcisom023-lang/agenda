@@ -187,7 +187,22 @@ h1{font-size:clamp(24px,4vw,34px);line-height:1.1;margin:0;letter-spacing:-.02em
 .ck{display:flex;align-items:center;gap:10px;min-height:44px;border-bottom:1px solid var(--line)}.ck input{width:20px;height:20px;accent-color:var(--acc)}
 .ck i{width:12px;height:12px;border-radius:50%;background:var(--c)}
 
+/* log of daily events */
+.lcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px;align-items:start}
+.lcard{background:var(--panel);border-radius:16px;padding:14px;border-top:6px solid var(--c)}
+.lcard h2{margin:0;font-size:18px;line-height:1.3}.lcard h2 button{border:0;background:none;padding:0;font-weight:800;text-align:start;overflow-wrap:anywhere}
+.lcard .m{font-size:13.5px;color:var(--mute)}
+.lstat{display:flex;gap:16px;font-size:14px;margin:8px 0}.lstat b{font-size:18px}
+.lg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}
+.ld{border:0;background:none;padding:0;border-radius:8px;height:42px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12.5px;line-height:1.2;font-weight:600;color:var(--mute)}
+.ld b{font-size:13px;line-height:1.1}
+.ld.ok{background:light-dark(#d5efdc,#1d4a2b);color:light-dark(#14602c,#a5e6b8)}
+.ld.no{background:light-dark(#fbe0dc,#4a2320);color:light-dark(#a32a1c,#ffb3a8)}
+.ld.now{box-shadow:inset 0 0 0 2px var(--acc);color:var(--ink)}
+@media(max-width:380px){nav.tabs button{padding-inline:4px}}
+
 /* event form */
+.csel{position:relative}.csel i{position:absolute;left:13px;top:50%;width:12px;height:12px;margin-top:-6px;border-radius:50%;background:var(--c);pointer-events:none}.csel select{padding-left:34px!important;text-overflow:ellipsis}
 [hidden]{display:none!important}
 .row2 .full{grid-column:1/-1}
 .dh2{display:flex;align-items:center;gap:8px;margin:-4px 0 8px}.dh2 h2{margin:0;flex:1}
@@ -224,6 +239,7 @@ details summary{cursor:pointer;font-weight:700;font-size:14px;color:var(--mute);
  <nav class="tabs" id="tabs" aria-label="Paneles">
   <button data-v="calendario"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendario</button>
   <button data-v="eventos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4" cy="6" r="1.5"/><circle cx="4" cy="12" r="1.5"/><circle cx="4" cy="18" r="1.5"/></svg>Eventos</button>
+  <button data-v="registro"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M8 14l3 3 5-6"/></svg>Registro</button>
   <button data-v="calendarios"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Calendarios</button>
  </nav>
  <span class="sync" id="sync">Cargando…</span><button class="btn ghost" id="logout" aria-label="Cerrar sesión" title="Cerrar sesión" style="min-height:36px;padding:4px 8px;font-size:13px">Salir</button>
