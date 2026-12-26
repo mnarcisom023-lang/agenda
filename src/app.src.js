@@ -591,4 +591,7 @@ onAuthStateChanged(auth,u=>{
   render()},err=>{syncEl.textContent='Error de sincronización';console.error(err)}));
  unsubs.push(onSnapshot(doc(fs,'users',uid,'prefs','ui'),snap=>{const p=snap.exists()?snap.data():null;S.prefs=p||{};let ch=false;for(const k of ['sort','group'])if(p&&p[k]&&p[k]!==S[k]){S[k]=p[k];lsSet(k,S[k]);ch=true}if(ch)render()},()=>{}));
 });
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+// look for a new version when opening the app and when coming back to it (never with a form open, because updating reloads)
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(reg=>{
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ov.hidden)reg.update().catch(()=>{})});
+}).catch(()=>{});
