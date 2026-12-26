@@ -253,6 +253,7 @@ details summary{cursor:pointer;font-weight:700;font-size:14px;color:var(--mute);
 <div class="acts"><button class="btn ghost" type="button" id="lreset">He olvidado la contraseña</button><button class="btn ghost" type="button" id="lgoogle">Entrar con Google</button></div></form></section>
 <div class="ov" id="ov" hidden><div class="dlg" id="dlg" role="dialog" aria-modal="true"></div></div>
 
-<script type="module" src="app.js"></script>
+<!-- same number as the cache in sw.js: a new page never runs with an old script -->
+<script type="module" src="app.js?v=9"></script>
 </body>
 </html>
