@@ -1,6 +1,6 @@
 import {initializeApp} from 'firebase/app';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendPasswordResetEmail,signOut,GoogleAuthProvider,signInWithPopup} from 'firebase/auth';
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,collection,doc,setDoc,deleteDoc,onSnapshot} from 'firebase/firestore';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,collection,doc,setDoc,updateDoc,deleteDoc,deleteField,FieldPath,onSnapshot} from 'firebase/firestore';
 import {firebaseConfig} from './firebase-config.js';
 import Sortable from 'sortablejs';
 const fb=initializeApp(firebaseConfig);
@@ -9,9 +9,10 @@ const fs=initializeFirestore(fb,{localCache:persistentLocalCache({tabManager:per
 let unsubs=[];
 
 // categories: built-in defaults (can be renamed, reordered or hidden) + the ones you create
-const TYPES={fecha:'Con fecha límite',cita:'Cita con día, hora y lugar',periodo:'Durante un periodo (sin fecha fija)',libre:'Fecha opcional',horario:'Horario semanal (clases; no es una tarea)'};
+const TYPES={diario:'Cada día (se reinicia a medianoche)',fecha:'Con fecha límite',cita:'Cita con día, hora y lugar',periodo:'Durante un periodo (sin fecha fija)',libre:'Fecha opcional',horario:'Horario semanal (clases; no es una tarea)'};
 const WD=['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
 const DEF_CATS={
+ diario:{name:'Diario',type:'diario',desc:'Cosas que hago cada día. Se reinician a medianoche.',order:0},
  entrega:{name:'Entregas',type:'fecha',desc:'Cosas con fecha límite de entrega.',order:1},
  presencial:{name:'Presenciales',type:'cita',desc:'Clases, citas y reuniones.',order:2},
  continuo:{name:'En curso',type:'periodo',desc:'Cosas que quiero ir haciendo durante un tiempo.',order:3},
@@ -23,6 +24,12 @@ const catList=()=>Object.entries(catAll()).filter(([,c])=>!c.deleted).map(([id,c
 const catOf=id=>{const c=catAll()[id];return c&&!c.deleted?c:{name:'Sin tipo',type:'libre',desc:''}};
 const isRange=e=>catOf(e.zone).type==='periodo';
 const isSched=e=>catOf(e.zone).type==='horario';
+// daily events: `log` holds the completed days ({'2026-12-26':true}), `since` the first day, `end` the optional last day
+const isDaily=e=>catOf(e.zone).type==='diario';
+const sinceOf=e=>e.since||ymd(new Date(e.created||e.updated||Date.now()));
+const didOn=(e,k)=>!!(e.log&&e.log[k]);
+const dailyOn=(e,k)=>k>=sinceOf(e)&&(!e.end||k<=e.end);
+const dailyOver=e=>!!e.end&&e.end<today();
 const wdOf=k=>(pd(k).getDay()+6)%7+1; // 1=lunes … 7=domingo
 // a class: weekly (days + optional validity) or a single day (repeat:false + date)
 const schedOn=(e,key)=>e.repeat===false?e.date===key:(e.days||[]).includes(wdOf(key))&&(!e.date||key>=e.date)&&(!e.end||key<=e.end);
@@ -49,7 +56,8 @@ const lsSet=(k,v)=>{try{localStorage.setItem(LS+k,JSON.stringify(v))}catch(e){}}
 const cal=id=>S.cals[id]||{name:'Sin calendario',color:'#888'};
 const grpList=()=>Object.entries(S.groups).map(([id,g])=>({id,...g})).sort((a,b)=>a.name.localeCompare(b.name));
 const calList=()=>Object.entries(S.cals).map(([id,c])=>({id,...c})).sort((a,b)=>a.name.localeCompare(b.name));
-const evList=()=>Object.entries(S.evs).map(([id,e])=>({id,...e}));
+// for daily events `done` always means «done today» (or finished for good)
+const evList=()=>Object.entries(S.evs).map(([id,e])=>({id,...e,...(isDaily(e)?{done:didOn(e,today())||dailyOver(e)}:{})}));
 const today=()=>ymd(new Date());
 
 (lsGet('hidden')||[]).forEach(x=>S.hidden.add(x));
@@ -60,10 +68,11 @@ S.sort=lsGet('sort')||'fecha';
 S.group=lsGet('group')||'tipo';
 S.selT=new Set(lsGet('selT')||[]);
 
-// events that fall on a given day
-function evOn(key,filter){
+// events that fall on a given day (daily ones only when asked for, so they don't fill the week, month and year)
+function evOn(key,filter,daily){
  return evList().filter(e=>{
   if(filter&&S.hidden.has(e.cal))return false;
+  if(isDaily(e))return !!daily&&dailyOn(e,key);
   if(isSched(e))return schedOn(e,key);
   if(isRange(e)){if(!e.date&&!e.end)return false;const a=e.date||e.end,b=e.end||e.date;return key>=a&&key<=b}
   return e.date===key;
@@ -80,6 +89,17 @@ async function del(coll,id){
  const tgt=tbl(coll);delete tgt[id];render();
  try{await deleteDoc(doc(fs,'users',uid,coll,id))}catch(e){flash('No se pudo borrar')}
 }
+// mark as done / not done; daily events are marked for one day (today unless said otherwise)
+function toggleDone(id,k=today()){
+ const x=S.evs[id];if(!x)return;
+ if(!isDaily(x)){put('evs',id,{...x,done:!x.done,updated:Date.now()});return}
+ if(k>today())return;
+ if(!dailyOn(x,k)){flash('Este evento diario ya terminó');return}
+ const on=!didOn(x,k),log={...(x.log||{})},now=Date.now();if(on)log[k]=true;else delete log[k];
+ S.evs[id]={...x,log,updated:now};render();
+ // only this day is written, so a day marked from the widget or another device is never overwritten
+ updateDoc(doc(fs,'users',uid,'evs',id),new FieldPath('log',k),on?true:deleteField(),'updated',now).catch(()=>flash('No se pudo guardar'));
+}
 function flash(t){const s=document.getElementById('sync');s.textContent=t;}
 
 // ---- rendering
@@ -88,7 +108,7 @@ function render(){
  document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-current',b.dataset.v===S.panel));
  document.body.classList.toggle('ev-panel',S.panel==='eventos');
  if(!S.ready){app.innerHTML='<p class="empty">Cargando tu agenda…</p>';return}
- if(S.panel==='eventos')rEvents();else if(S.panel==='calendarios')rCals();else rCal();
+ if(S.panel==='eventos')rEvents();else if(S.panel==='registro')rLog();else if(S.panel==='calendarios')rCals();else rCal();
 }
 const chk=on=>on?'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12l5 5 9-10"/></svg>':'';
 const evChip=e=>{const c=cal(e.cal),rng=isRange(e);
@@ -140,9 +160,9 @@ function rCal(){
   body='<div class="week">'+[...Array(7)].map((_,i)=>{const x=addD(s,i),k=ymd(x),es=evOn(k,true);
    return `<div class="wd${k===today()?' today':''}"><h3 data-day="${k}">${cap(fmt(x,{weekday:'long'}))}<b>${x.getDate()}</b></h3>${es.map(e=>evChip(e)).join('')||'<span class="more">Nada</span>'}</div>`}).join('')+'</div>';
  }else{
-  const k=ymd(d),es=evOn(k,true);
+  const k=ymd(d),es=evOn(k,true,true);
   title=cap(fmt(d,{weekday:'long',day:'numeric',month:'long'}));
-  body='<div class="day">'+(es.map(e=>itemRow(e,true)).join('')||'<div class="empty">Nada para este día.</div>')+'</div>';
+  body='<div class="day">'+(es.map(e=>itemRow(isDaily(e)?{...e,done:didOn(e,k)}:e,k)).join('')||'<div class="empty">Nada para este día.</div>')+'</div>';
  }
  app.innerHTML=`<div class="bar"><h1>${esc(title)}</h1><span class="spacer"></span>
   <div class="seg" role="group" aria-label="Vista">${['dia','semana','mes','año'].map(v=>`<button data-view="${v}" aria-pressed="${S.view===v}">${{dia:'Día',semana:'Semana',mes:'Mes','año':'Año'}[v]}</button>`).join('')}</div></div>
@@ -151,20 +171,23 @@ function rCal(){
   ${cs.length?`<div class="dens-${S.dens}">${body}</div>`:noCals()}`;
 }
 
-function itemRow(e){const c=cal(e.cal);
+function itemRow(e,k){const c=cal(e.cal);
  if(isSched(e))return `<div class="item sched" style="--c:${esc(c.color)}" data-ev="${esc(e.id)}"><span class="clk">🕑</span><div><div class="t">${esc(e.title)}</div><div class="m">${[catOf(e.zone).name,c.name,e.place].filter(Boolean).map(esc).join(' · ')}</div></div><span class="tm">${esc(e.time||'')}${e.timeEnd?'<br><span class="m">'+esc(e.timeEnd)+'</span>':''}</span></div>`;
  const meta=[catOf(e.zone).name,c.name,e.place,isRange(e)&&(e.date||e.end)?`${e.date?fmt(pd(e.date),{day:'numeric',month:'short'}):'…'} → ${e.end?fmt(pd(e.end),{day:'numeric',month:'short'}):'…'}`:''].filter(Boolean).map(esc).join(' · ');
- return `<div class="item${e.done?' done':''}" style="--c:${esc(c.color)}" data-ev="${esc(e.id)}"><button class="chk${e.done?' on':''}" data-done="${esc(e.id)}" aria-label="Marcar hecho">${chk(e.done)}</button><div><div class="t">${esc(e.title)}</div><div class="m">${meta}</div>${S.dens==='detallado'&&e.notes?`<div class="m nt">${esc(e.notes)}</div>`:''}</div><span class="tm">${esc(e.time||'')}${e.timeEnd?'<br><span class="m">'+esc(e.timeEnd)+'</span>':''}</span></div>`}
+ const dk=isDaily(e)?` data-dk="${k}"${k>today()?' disabled':''}`:'';
+ return `<div class="item${e.done?' done':''}" style="--c:${esc(c.color)}" data-ev="${esc(e.id)}"><button class="chk${e.done?' on':''}" data-done="${esc(e.id)}"${dk} aria-label="Marcar hecho">${chk(e.done)}</button><div><div class="t">${esc(e.title)}</div><div class="m">${meta}</div>${S.dens==='detallado'&&e.notes?`<div class="m nt">${esc(e.notes)}</div>`:''}</div><span class="tm">${esc(e.time||'')}${e.timeEnd?'<br><span class="m">'+esc(e.timeEnd)+'</span>':''}</span></div>`}
 
+const dailyTxt=e=>e.end?(dailyOver(e)?'terminó el ':'hasta el ')+fmt(pd(e.end),{day:'numeric',month:'short'}):'';
 function listRow(e,manual){const c=cal(e.cal),t=catOf(e.zone).type;
- let when='';if(t==='periodo'){if(e.date||e.end)when=`${e.date?fmt(pd(e.date),{day:'numeric',month:'short'}):'…'} → ${e.end?fmt(pd(e.end),{day:'numeric',month:'short'}):'…'}`}
+ let when='';if(t==='diario')when=dailyTxt(e)||'cada día';else if(t==='periodo'){if(e.date||e.end)when=`${e.date?fmt(pd(e.date),{day:'numeric',month:'short'}):'…'} → ${e.end?fmt(pd(e.end),{day:'numeric',month:'short'}):'…'}`}
  else if(e.date){when=fmt(pd(e.date),{weekday:'short',day:'numeric',month:'short'})+(e.time?' · '+e.time:'');if(!e.done&&e.date<today()&&t!=='cita')when+=' · atrasado'}
  const meta=[c.name,when,e.place].filter(Boolean).map(esc).join(' · ');
  return `<div class="item${e.done?' done':''}" style="--c:${esc(c.color)}" data-ev="${esc(e.id)}"><button class="chk${e.done?' on':''}" data-done="${esc(e.id)}" aria-label="Marcar hecho">${chk(e.done)}</button><div><div class="t">${esc(e.title)}</div><div class="m">${meta}</div></div>${manual?'<span class="grip" aria-label="Arrastrar para ordenar"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></span>':'<span></span>'}</div>`}
 
 const SORTS={fecha:'Por fecha',calendario:'Por calendario',nombre:'Alfabético',reciente:'Últimos añadidos',manual:'Manual (arrastrando)'};
 function sortEvs(l){
- const byDate=(a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||(a.time||'99').localeCompare(b.time||'99');
+ const day=e=>(isDaily(e)?today():e.date)||'9999';
+ const byDate=(a,b)=>day(a).localeCompare(day(b))||(a.time||'99').localeCompare(b.time||'99');
  const f={fecha:byDate,
   calendario:(a,b)=>cal(a.cal).name.localeCompare(cal(b.cal).name)||byDate(a,b),
   nombre:(a,b)=>a.title.localeCompare(b.title),
@@ -176,7 +199,7 @@ function sortEvs(l){
 const GROUPS={fecha:'Por fecha',tipo:'Por tipo',calendario:'Por calendario',grupo:'Por grupo',nada:'Todo seguido'};
 const groupBy=()=>S.group==='grupo'&&!grpList().length?'calendario':GROUPS[S.group]?S.group:'tipo';
 // the day that matters for an event: periods already started count by their end
-function keyDate(e){if(!isRange(e))return e.date||'';return e.date&&e.date>today()?e.date:(e.end||'')}
+function keyDate(e){if(isDaily(e))return dailyOver(e)?e.end:today();if(!isRange(e))return e.date||'';return e.date&&e.date>today()?e.date:(e.end||'')}
 const isLate=e=>{const k=keyDate(e);return !e.done&&!!k&&k<today()&&catOf(e.zone).type!=='cita'};
 function dateSecs(l){
  const t=today(),tm=ymd(addD(new Date(),1)),sun=ymd(addD(monStart(new Date()),6)),sun2=ymd(addD(monStart(new Date()),13));
@@ -198,6 +221,7 @@ function listSecs(es){
  return [...grpList().map(x=>({name:x.name,l:sortEvs(es.filter(e=>cal(e.cal).group===x.id))})),{name:'Sin grupo',l:sortEvs(es.filter(e=>!S.groups[cal(e.cal).group]))}];
 }
 function whenTxt(e){
+ if(isDaily(e)){const x=dailyTxt(e)||(groupBy()==='tipo'?'':'cada día');return x?`<span class="lw">${esc(x)}</span>`:''}
  const k=keyDate(e),t=today();if(!k)return '';
  const d=pd(k),far=Math.abs(d-new Date())>300*864e5,day=fmt(d,{day:'numeric',month:'short',...(far?{year:'2-digit'}:{})});
  if(isLate(e))return `<span class="lw now">${groupBy()==='tipo'?'atrasado · ':''}${esc(day)}</span>`;
@@ -249,6 +273,27 @@ function rEvents(){
  if(manual)app.querySelectorAll('.zl2').forEach(el=>sortables.push(Sortable.create(el,{handle:'.grip',animation:150,ghostClass:'dragging',onEnd:()=>{
   [...el.children].forEach((n,i)=>{const id=n.dataset.ev,x=S.evs[id];if(x&&x.order!==i*1000){x.order=i*1000;setDoc(doc(fs,'users',uid,'evs',id),{...x}).catch(()=>flash('No se pudo guardar'))}});
  }})));
+}
+
+// ---- log of daily events: one small month per event, with the days done and missed
+const dayState=(e,k)=>!dailyOn(e,k)||k>today()?'':didOn(e,k)?'ok':k===today()?'now':'no';
+function streak(e){let k=dailyOver(e)?e.end:today(),n=0;if(k===today()&&!didOn(e,k))k=ymd(addD(pd(k),-1));
+ while(dailyOn(e,k)&&didOn(e,k)){n++;k=ymd(addD(pd(k),-1))}return n}
+function rLog(){
+ const m=S.logCur||new Date(),y=m.getFullYear(),mo=m.getMonth(),first=new Date(y,mo,1),len=new Date(y,mo+1,0).getDate(),off=(first.getDay()+6)%7;
+ const a=ymd(first),b=ymd(new Date(y,mo,len)),cat=catList().find(c=>c.type==='diario');
+ const all=evList().filter(isDaily),l=all.filter(e=>sinceOf(e)<=b&&(!e.end||e.end>=a)).sort((x,z)=>dailyOver(x)-dailyOver(z)||x.title.localeCompare(z.title));
+ const TXT={ok:'cumplido',no:'sin cumplir',now:'pendiente'};
+ const card=e=>{let ok=0,no=0,g='';
+  for(let i=1;i<=len;i++){const k=ymd(new Date(y,mo,i)),st=dayState(e,k);if(st==='ok')ok++;if(st==='no')no++;
+   g+=st?`<button class="ld ${st}" data-done="${esc(e.id)}" data-dk="${k}" aria-pressed="${st==='ok'}" aria-label="${i} de ${esc(fmt(first,{month:'long'}))}: ${TXT[st]}"><span>${i}</span><b>${st==='ok'?'✓':st==='no'?'✕':''}</b></button>`:`<span class="ld"><span>${i}</span></span>`}
+  const n=streak(e),c=cal(e.cal);
+  return `<article class="lcard" style="--c:${esc(c.color)}"><h2><button data-ev="${esc(e.id)}">${esc(e.title)}</button></h2><div class="m">${esc([c.name,dailyTxt(e)||'sin fecha límite'].join(' · '))}</div>
+  <div class="lstat">${ok+no?`<span><b>${ok}</b> de ${ok+no} ${ok+no===1?'día':'días'}</span>`:'<span>Aún sin días que contar</span>'}${n?`<span><b>${n}</b> ${n===1?'día seguido':'días seguidos'}</span>`:''}</div>
+  <div class="lg">${WD.map(d=>`<span class="yd">${d[0]==='M'&&d!=='Mar'?'X':d[0]}</span>`).join('')}${'<span></span>'.repeat(off)}${g}</div></article>`};
+ app.innerHTML=`<div class="bar"><h1>${esc(cap(fmt(first,{month:'long',year:'numeric'})))}</h1><span class="spacer"></span>${cat?`<button class="btn pri" data-act="newev" data-zone="${esc(cat.id)}">+ Diario</button>`:''}</div>
+ <div class="bar"><button class="btn icon" data-lm="-1" aria-label="Mes anterior">‹</button><button class="btn" data-lm="0">Este mes</button><button class="btn icon" data-lm="1" aria-label="Mes siguiente">›</button></div>
+ ${l.length?`<p class="note">✓ cumplido, ✕ sin cumplir. Toca un día para corregirlo.</p><div class="lcards">${l.map(card).join('')}</div>`:`<div class="empty">${all.length?'No había eventos diarios este mes.':'Aún no tienes eventos diarios. Cuando añadas uno, aquí verás qué días lo cumples.'}</div>`}`;
 }
 
 // ---- widget de lista: qué categorías y calendarios se muestran (se guarda en tu cuenta)
@@ -312,7 +357,7 @@ function delType(id){
  <div class="acts"><button class="btn danger" id="dy">Eliminar</button><button class="btn" id="dx">Cancelar</button></div>`);
  dlg.querySelector('#dx').onclick=catsDlg;
  dlg.querySelector('#dy').onclick=()=>{const to=mine.length?dlg.querySelector('#mv').value:'';
-  if(to){const toRange=catOf(to).type==='periodo';mine.forEach(({id:eid,...e})=>put('evs',eid,{...e,zone:to,...(c.type==='periodo'&&!toRange?{date:e.end||e.date||'',end:''}:{}),updated:Date.now()}))}
+  if(to){const toRange=catOf(to).type==='periodo';mine.forEach(({id:eid})=>{const e=S.evs[eid];put('evs',eid,{...e,zone:to,...(catOf(to).type==='diario'&&c.type!=='diario'?{since:today(),date:'',end:''}:{}),...(c.type==='diario'&&catOf(to).type!=='diario'?{end:''}:{}),...(c.type==='periodo'&&!toRange?{date:catOf(to).type==='diario'?'':e.end||e.date||'',end:''}:{}),updated:Date.now()})})}
   if(DEF_CATS[id])put('cats',id,{...(S.cats[id]||{}),deleted:true});else del('cats',id);
   catsDlg()};
 }
@@ -326,7 +371,9 @@ function catForm(id){
  const f=dlg.querySelector('#kf');dlg.querySelector('#kx').onclick=catsDlg;
  const d=dlg.querySelector('#kdel');if(d)d.onclick=()=>delType(id);
  f.onsubmit=e=>{e.preventDefault();const name=f.kname.value.trim();if(!name)return;
-  const k=id||nid();put('cats',k,{...(S.cats[k]||{}),name,type:f.ktype.value,desc:f.kdesc.value.trim(),order:id?(c.order??99):Math.max(0,...catList().map(x=>x.order??0))+1,updated:Date.now()});catsDlg()};
+  const k=id||nid();
+  if(f.ktype.value==='diario'&&id&&c.type!=='diario')evList().filter(x=>x.zone===id).forEach(x=>put('evs',x.id,{...S.evs[x.id],since:today(),date:'',end:''}));
+  put('cats',k,{...(S.cats[k]||{}),name,type:f.ktype.value,desc:f.kdesc.value.trim(),order:id?(c.order??99):Math.max(0,...catList().map(x=>x.order??0))+1,updated:Date.now()});catsDlg()};
 }
 
 function rCals(){
@@ -391,7 +438,7 @@ function calForm(id,grp){
  ${id?`<div class="calevs"><div class="bar"><h3>Eventos pendientes (${mine.length})</h3><span class="spacer"></span><button class="btn" id="caddev">+ Añadir evento</button></div>${mine.map(e=>listRow(e)).join('')||'<p class="note">Este calendario no tiene eventos pendientes.</p>'}</div>`:''}`);
  const f=dlg.querySelector('#cf');
  const ca=dlg.querySelector('#caddev');if(ca)ca.onclick=()=>evForm(null,{cal:id,back:id});
- dlg.querySelectorAll('.calevs [data-done]').forEach(b=>b.onclick=ev=>{ev.stopPropagation();const x=S.evs[b.dataset.done];if(x){put('evs',b.dataset.done,{...x,done:!x.done,updated:Date.now()});calForm(id)}});
+ dlg.querySelectorAll('.calevs [data-done]').forEach(b=>b.onclick=ev=>{ev.stopPropagation();if(S.evs[b.dataset.done]){toggleDone(b.dataset.done);calForm(id)}});
  dlg.querySelectorAll('.calevs [data-ev]').forEach(n=>n.onclick=()=>evForm(n.dataset.ev,{back:id}));
  dlg.querySelectorAll('[data-col]').forEach(b=>b.onclick=()=>{f.color.value=b.dataset.col;dlg.querySelectorAll('[data-col]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
  f.color.oninput=()=>dlg.querySelectorAll('[data-col]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.col===f.color.value));
@@ -420,12 +467,18 @@ function evForm(id,preset={}){
  if(!DURS.includes(dur0))DURS.push(dur0),DURS.sort((a,b)=>a-b);
  const back=()=>preset.back&&S.cals[preset.back]?calForm(preset.back):close();
  const t0=catOf(e.zone).type;
+ const opt=(x,on)=>`<option value="${esc(x.id)}"${on?' selected':''}>${esc(x.name)}</option>`;
+ const inGrp=g=>cs.filter(c=>g?c.group===g:!S.groups[c.group]).map(c=>opt(c,c.id===e.cal)).join('');
+ const calOpts=inGrp('')+grpList().map(g=>{const o=inGrp(g.id);return o&&`<optgroup label="${esc(g.name)}">${o}</optgroup>`}).join('');
  const quick=`<div class="qd"><button type="button" class="qchip" data-q="0">Hoy</button><button type="button" class="qchip" data-q="1">Mañana</button><button type="button" class="qchip" data-q="7">En una semana</button><button type="button" class="qchip" data-q="">Sin fecha</button></div>`;
  open(`<div class="dh2"><h2>${id?'Editar evento':'Nuevo evento'}</h2><button type="button" class="btn icon ghost" id="ex" aria-label="Cerrar">✕</button></div><form id="ef" novalidate>
  <input class="big" id="et" name="title" required maxlength="120" value="${esc(e.title)}" placeholder="¿Qué tienes que hacer?" autocomplete="off">
- <div class="grp"><div class="gl">Calendario</div><div class="opts">${cs.map(c=>`<label class="opt" style="--c:${esc(c.color)}"><input type="radio" name="cal" value="${esc(c.id)}"${c.id===e.cal?' checked':''}><span><i></i>${esc(c.name)}</span></label>`).join('')}</div></div>
- <div class="grp"><div class="gl">Tipo</div><div class="opts">${cats.map(z=>`<label class="opt"><input type="radio" name="zone" value="${esc(z.id)}"${z.id===e.zone?' checked':''}><span>${z.type==='horario'?'🕑 ':''}${esc(z.name)}</span></label>`).join('')}</div></div>
+ <div class="row2"><div class="f"><label for="ec">Calendario</label><div class="csel"><i></i><select id="ec" name="cal">${calOpts}</select></div></div>
+  <div class="f"><label for="ez">Tipo</label><select id="ez" name="zone">${cats.some(z=>z.id===e.zone)?'':'<option value="" selected>Elige un tipo…</option>'}${cats.map(z=>opt(z,z.id===e.zone)).join('')}</select></div></div>
  <div class="grp when"><div class="gl">Cuándo</div>
+  <div data-z="diario"><div class="seg2"><label><input type="radio" name="lim" value="no"${t0==='diario'&&e.end?'':' checked'}><span>Sin fecha límite</span></label><label><input type="radio" name="lim" value="yes"${t0==='diario'&&e.end?' checked':''}><span>Hasta una fecha</span></label></div></div>
+  <div class="f" data-z="diario-yes"><label for="dl">Último día</label><input type="date" id="dl" name="dlimit" value="${esc(t0==='diario'?e.end:'')}"></div>
+  <p class="note endt" data-z="diario" id="dnote"></p>
   <div data-z="horario"><div class="seg2"><label><input type="radio" name="rep" value="week"${e.repeat!==false?' checked':''}><span>Cada semana</span></label><label><input type="radio" name="rep" value="once"${e.repeat===false?' checked':''}><span>Solo un día</span></label></div></div>
   <div class="f" data-z="horario-week"><label>Días de la semana</label><div class="wdays">${WD.map((n,i)=>`<label><input type="checkbox" name="wd" value="${i+1}"${(e.days||[]).includes(i+1)?' checked':''}><span>${n}</span></label>`).join('')}</div></div>
   <div class="f" data-z="fecha cita libre horario-once"><label for="ed" id="edl">Fecha</label>${quick}<input type="date" id="ed" name="date" value="${esc(e.repeat===false||t0!=='horario'?e.date:'')}"></div>
@@ -442,7 +495,9 @@ function evForm(id,preset={}){
  <div class="foot">${id?`<button class="btn ghost danger" type="button" id="edel">Eliminar</button>`:''}<span class="spacer"></span><button class="btn" type="button" id="ex2">Cancelar</button><button class="btn pri" type="submit">Guardar</button></div></form>`);
  const f=dlg.querySelector('#ef'),err=dlg.querySelector('#eerr');
  const val=n=>(f.querySelector(`[name="${n}"]:checked`)||{}).value;
- const sync=()=>{const t=catOf(val('zone')).type,rep=val('rep')||'week';const tok=new Set([t,t==='horario'?'horario-'+rep:'']);
+ const sync=()=>{const t=f.zone.value?catOf(f.zone.value).type:'',rep=val('rep')||'week';const tok=new Set([t,t==='horario'?'horario-'+rep:t==='diario'?'diario-'+val('lim'):'']);
+  dlg.querySelector('.when').hidden=!t;dlg.querySelector('.csel').style.setProperty('--c',cal(f.cal.value).color);
+  dlg.querySelector('#dnote').textContent='Vuelve a salir cada día a las 12 de la noche'+(val('lim')==='yes'?', hasta el último día incluido.':', hasta que lo elimines.');
   dlg.querySelectorAll('[data-z]').forEach(x=>x.hidden=!x.dataset.z.split(' ').some(z=>tok.has(z)));
   dlg.querySelector('#edl').textContent={fecha:'Fecha límite',cita:'Día',libre:'Fecha (opcional)',horario:'Día'}[t]||'Fecha';
   dlg.querySelector('.qd [data-q=""]').hidden=t!=='libre';
@@ -452,14 +507,17 @@ function evForm(id,preset={}){
  dlg.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{f.date.value=b.dataset.q===''?'':ymd(addD(new Date(),+b.dataset.q));sync()});
  dlg.querySelectorAll('[data-clear]').forEach(b=>b.onclick=()=>{b.parentNode.querySelector('[data-h]').value='';sync()});
  dlg.querySelector('#ex').onclick=back;dlg.querySelector('#ex2').onclick=back;
- const d=dlg.querySelector('#edel');if(d)d.onclick=()=>confirmBox('¿Eliminar «'+e.title+'»?','Eliminar',()=>{del('evs',id);if(preset.back)setTimeout(back,0)});
+ const d=dlg.querySelector('#edel');if(d)d.onclick=()=>confirmBox('¿Eliminar «'+e.title+'»?'+(t0==='diario'?' También se borra su registro de días. Para conservarlo, ponle una fecha límite.':''),'Eliminar',()=>{del('evs',id);if(preset.back)setTimeout(back,0)});
  const fail=(m,el)=>{err.textContent=m;if(el){el.focus&&el.focus();el.scrollIntoView({block:'center',behavior:'smooth'})}};
- f.onsubmit=ev=>{ev.preventDefault();const z=val('zone'),t=catOf(z).type,title=f.title.value.trim(),calId=val('cal');
+ f.onsubmit=ev=>{ev.preventDefault();const z=f.zone.value,t=catOf(z).type,title=f.title.value.trim(),calId=f.cal.value;
   if(!title)return fail('Ponle un título.',f.title);
-  if(!z)return fail('Elige un tipo.');
+  if(!z)return fail('Elige un tipo.',f.zone);
   const o={...(id?S.evs[id]:{created:Date.now()}),title,cal:calId,zone:z,notes:f.notes.value.trim(),done:!!e.done,updated:Date.now(),date:'',end:'',time:'',timeEnd:'',place:'',days:[],repeat:true};
   const st=readTime(f,'time'),dur=+f.dur.value;
   if(t==='fecha'||t==='libre'){o.date=f.date.value;o.time=readTime(f,'topt');if(t==='fecha'&&!o.date)return fail('Elige la fecha límite.',f.date)}
+  else if(t==='diario'){o.done=false;o.since=id&&t0==='diario'?sinceOf(e):today();
+   if(val('lim')==='yes'){o.end=f.dlimit.value;if(!o.end)return fail('Elige el último día o deja «Sin fecha límite».',f.dlimit);
+    if(o.end<o.since)return fail('El último día no puede ser anterior al primero ('+fmt(pd(o.since),{day:'numeric',month:'long'})+').',f.dlimit)}}
   else if(t==='cita'){o.date=f.date.value;if(!o.date)return fail('Elige el día.',f.date);o.time=st;o.timeEnd=m2t(t2m(st)+dur);o.place=f.place.value.trim()}
   else if(t==='periodo'){o.date=f.rstart.value;o.end=f.rend.value;if(o.end&&o.date&&o.end<o.date)[o.date,o.end]=[o.end,o.date]}
   else if(t==='horario'){o.time=st;o.timeEnd=m2t(t2m(st)+dur);o.place=f.place.value.trim();o.done=false;
@@ -473,7 +531,8 @@ function evForm(id,preset={}){
 document.getElementById('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)location.hash=b.dataset.v});
 app.addEventListener('click',e=>{
  const t=e.target.closest('button,[data-day],[data-ev]');if(!t)return;const ds=t.dataset;
- if(ds.done){const x=S.evs[ds.done];if(x)put('evs',ds.done,{...x,done:!x.done,updated:Date.now()});return}
+ if(ds.done){toggleDone(ds.done,ds.dk);return}
+ if(ds.lm!==undefined){const n=+ds.lm,b=S.logCur||new Date();S.logCur=n?new Date(b.getFullYear(),b.getMonth()+n,1):new Date();render();return}
  if(ds.ev){e.stopPropagation();evForm(ds.ev);return}
  if(ds.view){S.view=ds.view;lsSet('view',S.view);render();return}
  if(ds.month!==undefined){S.cur=new Date(S.cur.getFullYear(),+ds.month,1);S.view='mes';lsSet('view','mes');render();return}
@@ -503,8 +562,13 @@ app.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.d
 function route(){let h=location.hash.slice(1);
  const V={dia:'dia',semana:'semana',mes:'mes',ano:'año'};
  if(V[h]){S.view=V[h];S.cur=new Date();lsSet('view',S.view);h='calendario';history.replaceState(null,'','#calendario')}
- S.panel=['calendario','eventos','calendarios'].includes(h)?h:'calendario';render();window.scrollTo(0,0)}
+ S.panel=['calendario','eventos','registro','calendarios'].includes(h)?h:'calendario';render();window.scrollTo(0,0)}
 window.addEventListener('hashchange',route);route();
+// at midnight the daily events come back: redraw when the day changes, also when the app wakes up
+let dayNow=today();
+function dayTick(){const t=today();if(t===dayNow)return;if(ymd(S.cur)===dayNow)S.cur=new Date();dayNow=t;render()}
+setInterval(dayTick,15000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)dayTick()});
 
 // ---- auth + sync
 const login=document.getElementById('login'),syncEl=document.getElementById('sync');

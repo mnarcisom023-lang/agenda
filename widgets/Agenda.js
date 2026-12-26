@@ -10,7 +10,7 @@ const API_KEY = "AIzaSyAdTFrJExDkrO5OxU2pF7y401lv8xPU4v4";
 const PROJECT = "agenda-88dc9";
 const APP_URL = "https://mnarcisom023-lang.github.io/agenda/";
 const KC = "agenda_widget_auth";
-const VERSION = "v12";
+const VERSION = "v13";
 let LAST_ERR = null;
 const CACHE = (() => { try { const fm = FileManager.local(); return { fm, path: fm.joinPath(fm.documentsDirectory(), "agenda-cache.json") }; } catch (e) { return null; } })();
 function saveCache(d) { try { if (CACHE) CACHE.fm.writeString(CACHE.path, JSON.stringify(d)); } catch (e) {} }
@@ -21,7 +21,7 @@ const BG = new Color("#16161b");
 const INK = new Color("#ffffff");
 const MUTE = new Color("#a3a2a9");
 const ACC = new Color("#ec4a3c");
-const DEF_CATS = { entrega: { name: "Entregas", type: "fecha", order: 1 }, presencial: { name: "Presenciales", type: "cita", order: 2 }, continuo: { name: "En curso", type: "periodo", order: 3 }, pendiente: { name: "Pendientes", type: "libre", order: 4 }, otro: { name: "Otros", type: "libre", order: 5 }, horario: { name: "Horario", type: "horario", order: 6 } };
+const DEF_CATS = { diario: { name: "Diario", type: "diario", order: 0 }, entrega: { name: "Entregas", type: "fecha", order: 1 }, presencial: { name: "Presenciales", type: "cita", order: 2 }, continuo: { name: "En curso", type: "periodo", order: 3 }, pendiente: { name: "Pendientes", type: "libre", order: 4 }, otro: { name: "Otros", type: "libre", order: 5 }, horario: { name: "Horario", type: "horario", order: 6 } };
 const DARK = true;
 const dINK = new Color(DARK ? "#ffffff" : "#16161a"), dMUTE = new Color(DARK ? "#a3a2a9" : "#6b6a66"), dLINE = new Color(DARK ? "#2c2c33" : "#e4e2dd");
 
@@ -97,6 +97,7 @@ const addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); retu
 const DOW = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 const MON = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 const MONL = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+const didOn = (e, k) => !!(e.log && e.log[k]);
 const norm = s => (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 
 function prep(D, filter) {
@@ -108,10 +109,14 @@ function prep(D, filter) {
   }
   const type = e => (D.cats[e.zone] || {}).type;
   const isRange = e => type(e) === "periodo", isSched = e => type(e) === "horario";
+  // daily events: `log` has the completed days, so at midnight they are pending again
+  const isDaily = e => type(e) === "diario", today = ymd(new Date());
+  evs = evs.map(e => isDaily(e) ? { ...e, daily: true, date: "", time: "", done: didOn(e, today) || (!!e.end && e.end < today) } : e);
+  const dailyOn = (e, k) => k >= (e.since || ymd(new Date(e.created || e.updated || Date.now()))) && (!e.end || k <= e.end);
   const wd = k => (pd(k).getDay() + 6) % 7 + 1;
-  // withSched: include weekly classes (only the day timeline and the schedule widget use them)
+  // withSched: include weekly classes and daily events (only the day timeline and the schedule widget use them)
   const schedOn = (e, k) => e.repeat === false ? e.date === k : ((e.days || []).includes(wd(k)) && (!e.date || k >= e.date) && (!e.end || k <= e.end));
-  const on = (k, withSched) => evs.filter(e => isSched(e) ? (withSched && schedOn(e, k))
+  const on = (k, withSched) => evs.filter(e => isSched(e) ? (withSched && schedOn(e, k)) : e.daily ? (withSched && dailyOn(e, k))
     : isRange(e) ? ((e.date || e.end) && k >= (e.date || e.end) && k <= (e.end || e.date)) : e.date === k)
     .sort((a, b) => isRange(a) - isRange(b) || (a.time || "99").localeCompare(b.time || "99"));
   return { evs, color, on, isRange, isSched };
@@ -138,7 +143,8 @@ function maxRows(fam) { return { small: 5, medium: 5, large: 13, extraLarge: 13 
 // same ordering as the app (Eventos › Orden)
 function sortEvs(l, D) {
   const cal = id => D.cals[id] || { name: "" };
-  const byDate = (a, b) => (a.date || "9999").localeCompare(b.date || "9999") || (a.time || "99").localeCompare(b.time || "99");
+  const day = e => (e.daily ? ymd(new Date()) : e.date) || "9999";
+  const byDate = (a, b) => day(a).localeCompare(day(b)) || (a.time || "99").localeCompare(b.time || "99");
   const f = { fecha: byDate,
     calendario: (a, b) => cal(a.cal).name.localeCompare(cal(b.cal).name) || byDate(a, b),
     nombre: (a, b) => (a.title || "").localeCompare(b.title || ""),
@@ -148,7 +154,7 @@ function sortEvs(l, D) {
 }
 function whenText(e, D, P) {
   const today = ymd(new Date()), tm = ymd(addD(new Date(), 1));
-  if (P.isRange(e)) { if (!e.end) return null; const d = pd(e.end); return [`hasta ${d.getDate()} ${MON[d.getMonth()]}`]; }
+  if (P.isRange(e) || e.daily) { if (!e.end) return null; const d = pd(e.end); return [`hasta ${d.getDate()} ${MON[d.getMonth()]}`]; }
   if (!e.date) return null;
   if (e.date < today && ((D.cats[e.zone] || {}).type) !== "cita") return ["atrasado", ACC];
   if (e.date === today) return [e.time ? "hoy " + e.time : "hoy", ACC];
@@ -207,35 +213,41 @@ function rowSmall(st, e, P, right, fs = 12, width = 0) {
   return r;
 }
 // mark an event as done (tap on a row of the list widget)
-async function markDone(s, id, done) {
-  const r = new Request(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/users/${s.uid}/evs/${encodeURIComponent(id)}?updateMask.fieldPaths=done&updateMask.fieldPaths=updated&currentDocument.exists=true`);
+// e.daily → only the given day is marked in its log; the rest of the log is left untouched
+async function markDone(s, e, done, day) {
+  const mask = e.daily ? "log.`" + day + "`" : "done";
+  const r = new Request(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/users/${s.uid}/evs/${encodeURIComponent(e.id)}?updateMask.fieldPaths=${encodeURIComponent(mask)}&updateMask.fieldPaths=updated&currentDocument.exists=true`);
   r.method = "PATCH"; r.headers = { Authorization: "Bearer " + s.token, "Content-Type": "application/json" };
-  r.body = JSON.stringify({ fields: { done: { booleanValue: done }, updated: { integerValue: String(Date.now()) } } });
+  const fields = { updated: { integerValue: String(Date.now()) } };
+  if (e.daily) fields.log = { mapValue: { fields: done ? { [day]: { booleanValue: true } } : {} } };
+  else fields.done = { booleanValue: done };
+  r.body = JSON.stringify({ fields });
   const j = await r.loadJSON(); if (j.error) throw new Error(j.error.message);
 }
 async function tapEvent(id) {
   const s = await session(); if (!s) return;
-  const D = await loadAll(s), e = D.evs.find(x => x.id === id);
+  const D = await loadAll(s), day = ymd(new Date()), e = prep(D).evs.find(x => x.id === id);
   if (!e) { const a = new Alert(); a.title = "Ese evento ya no existe"; a.addAction("Vale"); await a.present(); return; }
+  if (e.daily && e.end && e.end < day) { const a = new Alert(); a.title = "Este evento diario ya terminó"; a.addAction("Vale"); await a.present(); return; }
   // tap = mark as done straight away, with the option to undo
-  await markDone(s, id, !e.done);
-  const ok = new Alert(); ok.title = e.done ? "Vuelve a estar pendiente" : "✓ Hecho"; ok.message = `«${e.title || "Evento"}»\nEl widget se actualizará en unos instantes.`;
+  await markDone(s, e, !e.done, day);
+  const ok = new Alert(); ok.title = e.done ? "Vuelve a estar pendiente" : e.daily ? "✓ Hecho por hoy" : "✓ Hecho"; ok.message = `«${e.title || "Evento"}»\nEl widget se actualizará en unos instantes.`;
   ok.addAction("Vale"); ok.addAction("Deshacer"); ok.addAction("Abrir en la agenda");
   const i = await ok.present();
-  if (i === 1) await markDone(s, id, !!e.done);
+  if (i === 1) await markDone(s, e, !!e.done, day);
   else if (i === 2) Safari.open(APP_URL + "#eventos");
 }
 async function completeFromApp() {
   const s = await session(); if (!s) return;
   for (;;) {
-    const D = await loadAll(s), P = prep(D);
+    const D = await loadAll(s), P = prep(D), day = ymd(new Date());
     const l = sortEvs(P.evs.filter(e => !e.done && !P.isSched(e)), D).slice(0, 25);
     const a = new Alert(); a.title = "Marcar como hecho"; a.message = l.length ? "Toca un evento para completarlo." : "No tienes nada pendiente.";
     for (const e of l) a.addAction(e.title || "Evento");
     a.addCancelAction("Terminar");
     const i = await a.present();
     if (i < 0) return;
-    await markDone(s, l[i].id, true);
+    await markDone(s, l[i], true, day);
   }
 }
 
@@ -243,14 +255,17 @@ async function completeFromApp() {
 const hm = s => { if (!s) return null; const [h, m] = s.split(":").map(Number); return h + (m || 0) / 60; };
 function dayImage(D, P, W, H, full) {
   const d = new Date(), l = P.on(ymd(d), true);
-  const timed = l.filter(e => e.time && !P.isRange(e)), allday = l.filter(e => !e.time || P.isRange(e));
+  const timed = l.filter(e => e.time && !P.isRange(e)), allday = l.filter(e => (!e.time || P.isRange(e)) && !(e.daily && e.done)).sort((a, b) => !!a.daily - !!b.daily);
+  // room for the all-day strip; when not everything fits, its last line says how many are missing
+  const adMax = full ? 6 : 3, adN = Math.min(allday.length, adMax), adShow = allday.length > adMax ? adMax - 1 : adN;
   let h0 = 7, h1 = 23;
   for (const e of timed) { h0 = Math.min(h0, Math.floor(hm(e.time))); h1 = Math.max(h1, Math.ceil(hm(e.timeEnd) || hm(e.time) + 1)); }
   const dc = new DrawContext(); dc.size = new Size(W, H); dc.opaque = false; dc.respectScreenScale = true;
-  const adH = allday.length ? Math.min(allday.length, full ? 3 : 2) * 16 + 4 : 0;
+  const adH = adN ? adN * 16 + 4 : 0;
   const top = adH, lab = 30, rowH = (H - top) / (h1 - h0);
   // all-day strip
-  allday.slice(0, full ? 3 : 2).forEach((e, j) => {
+  if (allday.length > adShow) { dc.setFont(Font.semiboldSystemFont(10)); dc.setTextColor(dMUTE); dc.setTextAlignedLeft(); dc.drawTextInRect(`+${allday.length - adShow} más`, new Rect(lab + 6, adShow * 16 + 1, W - lab - 8, 13)); }
+  allday.slice(0, adShow).forEach((e, j) => {
     const r = new Rect(lab, j * 16, W - lab, 14); const c = P.color(e.cal);
     dc.setFillColor(new Color(c.hex, 0.25)); dc.fill(r);
     dc.setFillColor(c); dc.fill(new Rect(lab, j * 16, 3, 14));
@@ -441,7 +456,9 @@ async function build(param, fam) {
   else viewList(w, D, P, fam);
   w.addSpacer();
   if (mode === "lista") { const now = new Date(); const u = w.addText(`${VERSION} · act. ${pad(now.getHours())}:${pad(now.getMinutes())}${LAST_ERR ? " · sin conexión" : ""}`); u.font = Font.systemFont(8); u.textColor = LAST_ERR ? ACC : MUTE; u.rightAlignText(); }
-  w.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000);
+  // refresh every 5 minutes, and right after midnight so the daily events come back
+  const mid = addD(new Date(), 1); mid.setHours(0, 0, 5, 0);
+  w.refreshAfterDate = new Date(Math.min(Date.now() + 5 * 60 * 1000, mid.getTime()));
   return w;
 }
 
